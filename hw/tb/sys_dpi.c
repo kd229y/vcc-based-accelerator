@@ -11,9 +11,12 @@ extern "C" {
 #include "fx.h"
 #include "fx_pose.h"
 #include "fx_env.h"
+#include "vcc_ref.h"
 
 static void *sys_mem;
 static points_t sys_raw;
+static float *sys_k[3];
+static uint32_t sys_kcap;
 static fx_env_t sys_env;
 
 int sys_n_problems(void) { return n_problems; }
@@ -25,7 +28,14 @@ int sys_load(int i)
     arena_init(sys_mem, 1u << 27);
     fx_pose_init(FX_DELTA_FK_MM * 1e-3, 0, 0);
     pc_sample(&problems[i], &sys_raw);
-    fx_env_build(sys_raw.x, sys_raw.y, sys_raw.z, sys_raw.n, fx_w_min, &sys_env);
+    if (sys_raw.n > sys_kcap) {             // reference = radial cull (vcc_ref.c) + fx_env_build; raw is streamed
+        for (int a = 0; a < 3; ++a) sys_k[a] = (float *)realloc(sys_k[a], 4 * sys_raw.n);
+        sys_kcap = sys_raw.n;
+    }
+    memcpy(sys_k[0], sys_raw.x, 4 * sys_raw.n); memcpy(sys_k[1], sys_raw.y, 4 * sys_raw.n);
+    memcpy(sys_k[2], sys_raw.z, 4 * sys_raw.n);
+    uint32_t nk = vcc_cull_radial(sys_k[0], sys_k[1], sys_k[2], sys_raw.n);
+    fx_env_build(sys_k[0], sys_k[1], sys_k[2], nk, fx_w_min, &sys_env);
     return (int)sys_raw.n;
 }
 

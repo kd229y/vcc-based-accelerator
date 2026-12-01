@@ -1,5 +1,6 @@
 # Integrated design: build_engine_v0 + PLE-CSE ple_cse_top (N_CU) over UART, Nexys A7-100T, 75 MHz.
 #   vivado -mode batch -source build_v0.tcl [-tclargs <N_CU>]
+set_param general.maxThreads 2      ;# keep the PC responsive
 set here [file dirname [file normalize [info script]]]
 set rtl  [file normalize $here/../rtl]
 set pc   [file normalize $here/../../ext/PLE-CSE/accel/rtl]
@@ -12,7 +13,7 @@ read_verilog -sv [list $pc/common/ple_cse_pkg.sv $pc/ple/ple_pkg.sv $pc/ple/ple_
 read_verilog -sv [lsearch -all -inline -not -glob [lsort [glob $pc/ple/*.sv]] *_pkg.sv]
 read_verilog -sv [lsearch -all -inline -not -glob [lsort [glob $pc/cse/*.sv]] *_pkg.sv]
 read_verilog -sv $pc/ple_cse_top.sv
-read_verilog [list $rtl/ram_sdp.v $rtl/stage_a_v0.v $rtl/build_engine_v0.v $rtl/uart_bridge.v]
+read_verilog [list $rtl/ram_sdp.v $rtl/ram_sdp_split.v $rtl/filter_bank_v0.v $rtl/stage_a_v0.v $rtl/build_engine_v0.v $rtl/uart_bridge.v]
 read_verilog -sv $rtl/vcc_v0_top.sv
 read_xdc $here/xdc/nexys_a7_100t.xdc
 synth_design -top vcc_v0_uart_top -part xc7a100tcsg324-1 -generic N_CU=$ncu -include_dirs $pc/common

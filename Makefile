@@ -42,8 +42,12 @@ vectors-v0: ## Format-v0 golden vectors from PLE-CSE's fx_env_build / fx_ref_sol
 
 sim-v0: ## build_engine_v0 vs fx_env_build on every vector set (iverilog)
 	mkdir -p hw/sim/out
-	iverilog -g2005 -o hw/sim/out/tb_bv0 hw/tb/tb_build_v0.v hw/rtl/build_engine_v0.v hw/rtl/stage_a_v0.v hw/rtl/ram_sdp.v
+	iverilog -g2005 -o hw/sim/out/tb_bv0 hw/tb/tb_build_v0.v hw/rtl/build_engine_v0.v hw/rtl/stage_a_v0.v hw/rtl/ram_sdp.v hw/rtl/ram_sdp_split.v hw/rtl/filter_bank_v0.v
 	cd hw && for d in vectors_v0/*/; do vvp -n sim/out/tb_bv0 +dir=$${d%/} | grep -E "PASS|FAIL"; done
+	@# same vectors with the test-only identity hash (fine cells of a query cell in adjacent slots: exercises the
+	@# scatter AABB forwarding, and shows the output does not depend on the hash function)
+	iverilog -g2005 -Ptb_build_v0.HASH_MODE=1 -o hw/sim/out/tb_bv0_h1 hw/tb/tb_build_v0.v hw/rtl/build_engine_v0.v hw/rtl/stage_a_v0.v hw/rtl/ram_sdp.v hw/rtl/ram_sdp_split.v hw/rtl/filter_bank_v0.v
+	cd hw && for d in vectors_v0/*/; do vvp -n sim/out/tb_bv0_h1 +dir=$${d%/} | grep -E "PASS|FAIL" | sed "s/^/[hash1] /"; done
 
 sim-sys: ple-patch ## Our build engine + PLE-CSE (N_CU=1) planning, vs golden fx_ref_solve (Verilator)
 	hw/sim/run_sys_v0.sh 1 $(V0_PROBS)

@@ -1,34 +1,3 @@
-From 70ba95388b20f693c9f3612725f588f123c1166b Mon Sep 17 00:00:00 2001
-From: kd229y <kevin122901@gmail.com>
-Date: Wed, 18 Nov 2026 19:18:59 +0800
-Subject: [PATCH] Store PTS points as 11-bit offsets from the query-cell origin
-
-Points are stored per query cell, so the cell coordinate (5 bits per axis)
-is known when a point is read: PTS keeps only q & 2047 per axis (48 -> 33
-bits, lossless). The cell token carries gx/gy/gz from S2, S3 records the
-cell of every issued read and adds the origin back. cse_env_mem converts
-full coordinates to offsets when loading traces, so traces are unchanged.
-
-Testbenches: tb_cse_boundary / tb_cse_array_worst / tb_env_mem use the new
-format; tb_cse_worst's far-away points (outside their cells) cannot be
-represented any more, so it now places points at the cell origins and
-expects HIT (the legal no-hit worst case is tb_cse_array_worst).
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
----
- accel/Makefile                  | 10 ++++++++--
- accel/rtl/common/ple_cse_pkg.sv |  3 ++-
- accel/rtl/cse/cse_cu.sv         | 14 +++++++++++---
- accel/rtl/cse/cse_cu_pkg.sv     |  1 +
- accel/rtl/cse/cse_env_mem.sv    |  4 ++--
- accel/scripts/mask_pts.py       |  7 +++++++
- accel/tb/tb_cse_array_worst.sv  |  2 +-
- accel/tb/tb_cse_boundary.sv     |  2 +-
- accel/tb/tb_cse_worst.sv        |  7 +++++--
- accel/tb/tb_env_mem.sv          |  6 +++---
- 10 files changed, 41 insertions(+), 15 deletions(-)
- create mode 100644 accel/scripts/mask_pts.py
-
 diff --git a/accel/Makefile b/accel/Makefile
 index 04f2bca..6160267 100644
 --- a/accel/Makefile
@@ -142,10 +111,10 @@ index 114fe6b..b1c3aad 100644
  
    typedef struct packed {
 diff --git a/accel/rtl/cse/cse_env_mem.sv b/accel/rtl/cse/cse_env_mem.sv
-index 6301947..948bf4e 100644
+index 6301947..54315b6 100644
 --- a/accel/rtl/cse/cse_env_mem.sv
 +++ b/accel/rtl/cse/cse_env_mem.sv
-@@ -30,7 +30,7 @@ module cse_env_mem
+@@ -30,12 +30,27 @@ module cse_env_mem
      input  logic                          wr_buf,
      input  env_region_e                   wr_region,
      input  logic [PT_AW-1:0]              wr_addr,            // HDR: word index; PTS: point index
@@ -154,7 +123,171 @@ index 6301947..948bf4e 100644
  );
  
    localparam int CA_W = $clog2(N_CELL);
-@@ -95,7 +95,7 @@ module cse_env_mem
+   localparam int PA_W = $clog2(N_PT);
+   localparam int HA_W = $clog2(HDR_WORDS);
++  // Stored widths: only the format fields that carry information are kept (reads return the same words).
++  //   DIR  {occ, slot >= N_CELL, slot[CA_W-1:0]}: an out-of-range slot reads back as 0xFFF (CELL read = 0, as
++  //        before); rsvd bits [14:12] read as 0
++  //   CELL bits [91:0] (AABB, count, base); rsvd [127:92] read as 0
++  localparam int DIRM_W  = CA_W + 2;
++  // PTS as two power-of-two banks (Vivado maps a non-power-of-two depth with primitives of the next power of two)
++  localparam int PB0 = 1 << ($clog2(N_PT + 1) - 1);       // largest power of two <= N_PT
++  localparam int PB1 = N_PT - PB0;
++  localparam int CELLM_W = 92;
++  function automatic logic [DIRM_W-1:0] dir_enc(input logic [15:0] w);
++    return {w[15], (int'(w[SLOT_W-1:0]) >= N_CELL), w[CA_W-1:0]};
++  endfunction
++  function automatic logic [15:0] dir_dec(input logic [DIRM_W-1:0] m);
++    return {m[DIRM_W-1], 3'd0, m[DIRM_W-2] ? {SLOT_W{1'b1}} : SLOT_W'(m[CA_W-1:0])};
++  endfunction
+ 
+   if (N_CELL < 1 || N_CELL > (1 << SLOT_W) || N_PT < 1 || N_PT > (1 << PT_AW)) begin : g_bad_depth
+     $error("cse_env_mem: N_CELL must be 1..4096 and N_PT 1..65536 (format v0 address widths)");
+@@ -47,18 +62,11 @@ module cse_env_mem
+ 
+   for (genvar b = 0; b < 2; ++b) begin : g_buf
+     logic [31:0]          hdr  [HDR_WORDS];
+-    logic [15:0]          dirm [ENV_NCELL];
+-    logic [127:0]         cellm[N_CELL];
++    logic [DIRM_W-1:0]    dirm [ENV_NCELL];
++    logic [CELLM_W-1:0]   cellm[N_CELL];
+     logic [PT_DATA_W-1:0] ptm  [N_PT];
++    bit                   loaded = 1'b0;     // simulation preload done (g_dual copies take the image)
+ 
+-    // reads (both buffers are read; the port's rd_buf picks one, registered with the data)
+-    for (genvar p = 0; p < NRD; ++p) begin : g_rd
+-      always_ff @(posedge clk) begin
+-        dir_q[b][p]  <= (int'(dir_addr[p]) < ENV_NCELL) ? dirm[dir_addr[p]] : '0;
+-        cell_q[b][p] <= (int'(cell_addr[p]) < N_CELL) ? cellm[cell_addr[p][CA_W-1:0]] : '0;
+-        pt_q[b][p]   <= (int'(pt_addr[p]) < N_PT) ? ptm[pt_addr[p][PA_W-1:0]] : '0;
+-      end
+-    end
+ 
+     assign hdr_valid[b]   = hdr[0][0];
+     assign hdr_err[b]     = hdr[0][1];
+@@ -69,36 +77,122 @@ module cse_env_mem
+       assign hdr_ghi[b][k] = hdr[6 + k][PT_W-1:0];
+     end
+ 
+-    // build-engine writes
+-    always_ff @(posedge clk) begin
+-      if (wr_en && wr_buf == b[0]) begin
+-        unique case (wr_region)
+-          ENV_HDR:  if (int'(wr_addr) < HDR_WORDS) hdr[wr_addr[HA_W-1:0]] <= wr_data[31:0];
+-          ENV_DIR:  if (int'(wr_addr) < ENV_NCELL) dirm[wr_addr[DIR_AW-1:0]] <= wr_data[15:0];
+-          ENV_CELL: if (int'(wr_addr) < N_CELL) cellm[wr_addr[CA_W-1:0]] <= wr_data;
+-          ENV_PTS:  if (int'(wr_addr) < N_PT) ptm[wr_addr[PA_W-1:0]] <= wr_data[PT_DATA_W-1:0];
+-        endcase
++    // build-engine writes: header (registers)
++    always_ff @(posedge clk)
++      if (wr_en && wr_buf == b[0] && wr_region == ENV_HDR && int'(wr_addr) < HDR_WORDS)
++        hdr[wr_addr[HA_W-1:0]] <= wr_data[31:0];
++
++    if (NRD % 2 == 0) begin : g_dual
++      // Two CUs share one copy: true dual-port BRAM; NRD/2 copies, every copy takes the build-engine writes.
++      // Copy c: port A = build-engine write or CU 2c read, port B = CU 2c+1 read. The build engine only writes
++      // the buffer no CU is reading (interface contract), so port A is never needed for both at once in the
++      // same buffer. Out-of-range reads return 0 as before.
++      wire we_dir  = wr_en && wr_buf == b[0] && wr_region == ENV_DIR  && int'(wr_addr) < ENV_NCELL;
++      wire we_cell = wr_en && wr_buf == b[0] && wr_region == ENV_CELL && int'(wr_addr) < N_CELL;
++      wire we_pt   = wr_en && wr_buf == b[0] && wr_region == ENV_PTS  && int'(wr_addr) < N_PT;
++      for (genvar c = 0; c < NRD / 2; ++c) begin : g_copy
++        localparam int PA = 2 * c, PB = 2 * c + 1;
++        localparam int A1 = PB1 > 1 ? $clog2(PB1) : 1;
++        // port A reads only when it does not write (the build engine never writes the buffer a CU reads)
++        wire               ra = 1'b1;
++        wire               ha = (int'(pt_addr[PA]) >= PB0), hb = (int'(pt_addr[PB]) >= PB0);
++        wire [PA_W-1:0]    pa1 = pt_addr[PA][PA_W-1:0] - PA_W'(PB0), pb1 = pt_addr[PB][PA_W-1:0] - PA_W'(PB0);
++        wire               wh = (int'(wr_addr) >= PB0);
++        wire [PA_W-1:0]    wa1 = wr_addr[PA_W-1:0] - PA_W'(PB0);
++        logic [DIRM_W-1:0]    dq_a, dq_b;
++        logic [CELLM_W-1:0]   cq_a, cq_b;
++        logic [PT_DATA_W-1:0] pq_a, pq_b, p0a, p1a, p0b, p1b;
++        logic [1:0]           dok, cok, pok, phi;
++        env_tdp_ram #(.DW(DIRM_W), .DEPTH(ENV_NCELL)) u_dir (
++            .clk, .we(we_dir), .waddr(wr_addr[DIR_AW-1:0]), .wdata(dir_enc(wr_data[15:0])),
++            .re_a(ra), .raddr_a(dir_addr[PA]), .rdata_a(dq_a),
++            .re_b(1'b1), .raddr_b(dir_addr[PB]), .rdata_b(dq_b));
++        env_tdp_ram #(.DW(CELLM_W), .DEPTH(N_CELL)) u_cell (
++            .clk, .we(we_cell), .waddr(wr_addr[CA_W-1:0]), .wdata(wr_data[CELLM_W-1:0]),
++            .re_a(ra), .raddr_a(cell_addr[PA][CA_W-1:0]), .rdata_a(cq_a),
++            .re_b(1'b1), .raddr_b(cell_addr[PB][CA_W-1:0]), .rdata_b(cq_b));
++        env_tdp_ram #(.DW(PT_DATA_W), .DEPTH(PB0)) u_pt0 (
++            .clk, .we(we_pt && !wh), .waddr(wr_addr[$clog2(PB0)-1:0]), .wdata(wr_data[PT_DATA_W-1:0]),
++            .re_a(ra), .raddr_a(pt_addr[PA][$clog2(PB0)-1:0]), .rdata_a(p0a),
++            .re_b(1'b1), .raddr_b(pt_addr[PB][$clog2(PB0)-1:0]), .rdata_b(p0b));
++        if (PB1 > 0) begin : g_pb1
++          env_tdp_ram #(.DW(PT_DATA_W), .DEPTH(PB1)) u_pt1 (
++              .clk, .we(we_pt && wh), .waddr(wa1[A1-1:0]), .wdata(wr_data[PT_DATA_W-1:0]),
++              .re_a(ra), .raddr_a(pa1[A1-1:0]), .rdata_a(p1a),
++              .re_b(1'b1), .raddr_b(pb1[A1-1:0]), .rdata_b(p1b));
++`ifndef SYNTHESIS
++          initial begin wait (loaded); for (int i = 0; i < PB1; ++i) u_pt1.mem[i] = ptm[PB0 + i]; end
++`endif
++        end else begin : g_pb1_none
++          assign p1a = '0; assign p1b = '0;
++        end
++        always_ff @(posedge clk) begin
++          dok <= {int'(dir_addr[PB]) < ENV_NCELL, int'(dir_addr[PA]) < ENV_NCELL};
++          cok <= {int'(cell_addr[PB]) < N_CELL, int'(cell_addr[PA]) < N_CELL};
++          pok <= {int'(pt_addr[PB]) < N_PT, int'(pt_addr[PA]) < N_PT};
++          phi <= {hb, ha};
++        end
++        assign pq_a = phi[0] ? p1a : p0a;
++        assign pq_b = phi[1] ? p1b : p0b;
++        assign dir_q[b][PA]  = dok[0] ? dir_dec(dq_a) : '0;  assign dir_q[b][PB]  = dok[1] ? dir_dec(dq_b) : '0;
++        assign cell_q[b][PA] = cok[0] ? 128'(cq_a) : '0;     assign cell_q[b][PB] = cok[1] ? 128'(cq_b) : '0;
++        assign pt_q[b][PA]   = pok[0] ? pq_a : '0;           assign pt_q[b][PB]   = pok[1] ? pq_b : '0;
++`ifndef SYNTHESIS
++        initial begin                          // simulation preload (+env0 / +env1): copy the loaded image
++          wait (loaded);
++          for (int i = 0; i < ENV_NCELL; ++i) u_dir.mem[i] = dirm[i];
++          for (int i = 0; i < N_CELL; ++i) u_cell.mem[i] = cellm[i];
++          for (int i = 0; i < PB0; ++i) u_pt0.mem[i] = ptm[i];
++        end
++`endif
++      end
++    end else begin : g_multi
++      // reads (both buffers are read; the port's rd_buf picks one, registered with the data)
++      for (genvar p = 0; p < NRD; ++p) begin : g_rd
++        always_ff @(posedge clk) begin
++          dir_q[b][p]  <= (int'(dir_addr[p]) < ENV_NCELL) ? dir_dec(dirm[dir_addr[p]]) : '0;
++          cell_q[b][p] <= (int'(cell_addr[p]) < N_CELL) ? 128'(cellm[cell_addr[p][CA_W-1:0]]) : '0;
++          pt_q[b][p]   <= (int'(pt_addr[p]) < N_PT) ? ptm[pt_addr[p][PA_W-1:0]] : '0;
++        end
++      end
++      always_ff @(posedge clk) begin
++        if (wr_en && wr_buf == b[0]) begin
++          unique case (wr_region)
++            ENV_DIR:  if (int'(wr_addr) < ENV_NCELL) dirm[wr_addr[DIR_AW-1:0]] <= dir_enc(wr_data[15:0]);
++            ENV_CELL: if (int'(wr_addr) < N_CELL) cellm[wr_addr[CA_W-1:0]] <= wr_data[CELLM_W-1:0];
++            ENV_PTS:  if (int'(wr_addr) < N_PT) ptm[wr_addr[PA_W-1:0]] <= wr_data[PT_DATA_W-1:0];
++            default: ;
++          endcase
++        end
+       end
+     end
+ 
+ `ifndef SYNTHESIS
+     logic [PT_W-1:0] tx[N_PT], ty[N_PT], tz[N_PT];
++    logic [15:0]     tdir[ENV_NCELL];
++    logic [127:0]    tcell[N_CELL];
+     initial begin
+       string pre;
+       for (int i = 0; i < HDR_WORDS; ++i) hdr[i] = '0;
+       for (int i = 0; i < ENV_NCELL; ++i) dirm[i] = '0;
++      for (int i = 0; i < ENV_NCELL; ++i) tdir[i] = '0;
+       if ($value$plusargs(b == 0 ? "env0=%s" : "env1=%s", pre)) begin
+         $readmemh({pre, "_hdr.hex"}, hdr);
+-        $readmemh({pre, "_dir.hex"}, dirm);
+-        if (hdr[2] != 0) $readmemh({pre, "_cell.hex"}, cellm, 0, int'(hdr[2]) - 1);
++        $readmemh({pre, "_dir.hex"}, tdir);
++        for (int i = 0; i < ENV_NCELL; ++i) dirm[i] = dir_enc(tdir[i]);
++        if (hdr[2] != 0) begin
++          $readmemh({pre, "_cell.hex"}, tcell, 0, int'(hdr[2]) - 1);
++          for (int i = 0; i < int'(hdr[2]); ++i) cellm[i] = tcell[i][CELLM_W-1:0];
++        end
+         if (hdr[1] != 0) begin
            $readmemh({pre, "_ptx.hex"}, tx, 0, int'(hdr[1]) - 1);
            $readmemh({pre, "_pty.hex"}, ty, 0, int'(hdr[1]) - 1);
            $readmemh({pre, "_ptz.hex"}, tz, 0, int'(hdr[1]) - 1);
@@ -163,19 +296,83 @@ index 6301947..948bf4e 100644
          end
          $display("[cse_env_mem] buf%0d <- %s: %0d points, %0d cells", b, pre, hdr[1], hdr[2]);
        end
-diff --git a/accel/scripts/mask_pts.py b/accel/scripts/mask_pts.py
-new file mode 100644
-index 0000000..017f8d9
---- /dev/null
-+++ b/accel/scripts/mask_pts.py
-@@ -0,0 +1,7 @@
-+"""Source PTS trace files masked to the 11-bit in-cell offsets kept by cse_env_mem (format v0 + offsets)."""
-+import sys
-+trace, out = sys.argv[1], sys.argv[2]
-+for p in ("p1", "p2"):
-+    for f in ("ptx", "pty", "ptz"):
-+        vals = [int(l, 16) & 0x7ff for l in open(f"{trace}/s0_{p}_{f}.hex") if l.strip()]
-+        open(f"{out}/src_{p}_{f}.hex", "w").write("".join("%04x\n" % v for v in vals))
++      loaded = 1'b1;
+     end
+ `endif
+   end
+@@ -113,3 +207,33 @@ module cse_env_mem
+   end
+ 
+ endmodule
++
++// True dual-port RAM in the shape Vivado maps reliably (and that ran correctly on the Nexys A7 in the hash49
++// design): port A writes or reads (never both in one cycle), port B only reads; read data registered when
++// the read enable is set.
++module env_tdp_ram #(
++    parameter int DW    = 8,
++    parameter int DEPTH = 1024,
++    parameter int AW    = (DEPTH > 1) ? $clog2(DEPTH) : 1
++) (
++    input  logic          clk,
++    input  logic          we,
++    input  logic [AW-1:0] waddr,
++    input  logic [DW-1:0] wdata,
++    input  logic          re_a,
++    input  logic [AW-1:0] raddr_a,
++    output logic [DW-1:0] rdata_a,
++    input  logic          re_b,
++    input  logic [AW-1:0] raddr_b,
++    output logic [DW-1:0] rdata_b
++);
++  (* ram_style = "block" *) logic [DW-1:0] mem [DEPTH];
++  wire [AW-1:0] addr_a = we ? waddr : raddr_a;
++  always_ff @(posedge clk) begin
++    if (we) mem[addr_a] <= wdata;
++    else if (re_a) rdata_a <= mem[addr_a];
++  end
++  always_ff @(posedge clk)
++    if (re_b) rdata_b <= mem[raddr_b];
++endmodule
++
+diff --git a/accel/rtl/ple_cse_top.sv b/accel/rtl/ple_cse_top.sv
+index 7f18c8d..8e5226a 100644
+--- a/accel/rtl/ple_cse_top.sv
++++ b/accel/rtl/ple_cse_top.sv
+@@ -3,7 +3,9 @@
+ module ple_cse_top
+   import ple_cse_pkg::*;
+ #(
+-    parameter int unsigned N_CU = 2
++    parameter int unsigned N_CU = 2,
++    parameter int          N_PT = ple_cse_pkg::PT_DEPTH,     // environment memory depth (points per buffer)
++    parameter int          N_CELL = ple_cse_pkg::CELL_DEPTH  // environment memory depth (cells per buffer)
+ ) (
+     input  logic              clk,
+     input  logic              rst_n,
+@@ -67,7 +69,7 @@ module ple_cse_top
+       .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
+       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_glo, .hdr_ghi);
+ 
+-  cse_env_mem #(.NRD(N_CU)) u_env (
++  cse_env_mem #(.NRD(N_CU), .N_PT(N_PT), .N_CELL(N_CELL)) u_env (
+       .clk, .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
+       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_n_cells, .hdr_glo, .hdr_ghi,
+       .wr_en(env_wr_en), .wr_buf(env_wr_buf), .wr_region(env_wr_region), .wr_addr(env_wr_addr), .wr_data(env_wr_data));
+diff --git a/accel/tb/cse_rtl.sv b/accel/tb/cse_rtl.sv
+index 2f2024d..dfabd51 100644
+--- a/accel/tb/cse_rtl.sv
++++ b/accel/tb/cse_rtl.sv
+@@ -105,7 +105,9 @@ module cse_rtl
+       for (int i = 0; i < ENV_NCELL; ++i) wr(ENV_DIR, i, 128'(fx_ref_env_word(1, i, 0)));
+       for (int i = 0; i < nc; ++i)
+         wr(ENV_CELL, i, {fx_ref_env_word(2, i, 3), fx_ref_env_word(2, i, 2), fx_ref_env_word(2, i, 1), fx_ref_env_word(2, i, 0)});
+-      for (int i = 0; i < np; ++i) wr(ENV_PTS, i, {80'd0, 16'(fx_ref_env_word(3, i, 1)), 32'(fx_ref_env_word(3, i, 0))});
++      // PTS words are 11-bit offsets from the query-cell origin {z, y, x} (fx word 0 = {py, px}, word 1 = pz)
++      for (int i = 0; i < np; ++i)
++        wr(ENV_PTS, i, {95'd0, 11'(fx_ref_env_word(3, i, 1)), 11'(fx_ref_env_word(3, i, 0) >> 16), 11'(fx_ref_env_word(3, i, 0))});
+       for (int i = 1; i < HDR_WORDS; ++i) wr(ENV_HDR, i, 128'(fx_ref_env_word(0, i, 0)));
+       hdr0 = fx_ref_env_word(0, 0, 0);
+       wr(ENV_HDR, 0, 128'(hdr0));
 diff --git a/accel/tb/tb_cse_array_worst.sv b/accel/tb/tb_cse_array_worst.sv
 index 26ddfd5..0622998 100644
 --- a/accel/tb/tb_cse_array_worst.sv
@@ -244,6 +441,3 @@ index 958b415..55295fb 100644
      end
      $fclose(fd); $fclose(fc); $fclose(fx); $fclose(fy); $fclose(fz);
      $display("TB buf%0d valid=%0d err=%0d n_pts=%0d n_cells=%0d glo=%0d,%0d,%0d ghi=%0d,%0d,%0d", b, hdr_valid[b],
--- 
-2.34.1
-
