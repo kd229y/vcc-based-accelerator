@@ -39,7 +39,7 @@ module tb_cse_cu_ctx #(
   localparam int MAXZ = 20;
   localparam int ZOFF = 1800;
 
-  cse_cu #(.NCTX(NCTX)) dut (.*);
+  cse_cu #(.NCTX(NCTX)) dut (.mem_dir_req(), .mem_dir_grant(1'b1), .mem_cell_req(), .mem_cell_grant(1'b1), .mem_pt_req(), .mem_pt_grant(1'b1), .*);
 
   always_comb begin
     the_cell = '0;

@@ -10,6 +10,7 @@ module cse_system
     parameter int unsigned CU_CELL_FIFO_DEPTH = 2,
     parameter int unsigned CU_MAX_PTS_OUTSTANDING = 8,
     parameter int unsigned CU_NCTX = 4,
+    parameter bit SHARED_ENV = 1'b0,
     parameter int unsigned N_BUF = 1
 ) (
     input  logic                      clk,
@@ -37,13 +38,14 @@ module cse_system
     output logic                      cse_err
 );
 
-  logic [N_CU-1:0]                    rd_buf;
-  logic [N_CU-1:0][DIR_AW-1:0]        dir_addr;
-  logic [N_CU-1:0][15:0]              dir_data;
-  logic [N_CU-1:0][SLOT_W-1:0]        cell_addr;
-  logic [N_CU-1:0][127:0]             cell_data;
-  logic [N_CU-1:0][PT_AW-1:0]         pt_addr;
-  logic [N_CU-1:0][PT_DATA_W-1:0]     pt_data;
+  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+  logic [MEM_PORTS-1:0]                    rd_buf;
+  logic [MEM_PORTS-1:0][DIR_AW-1:0]        dir_addr;
+  logic [MEM_PORTS-1:0][15:0]              dir_data;
+  logic [MEM_PORTS-1:0][SLOT_W-1:0]        cell_addr;
+  logic [MEM_PORTS-1:0][127:0]             cell_data;
+  logic [MEM_PORTS-1:0][PT_AW-1:0]         pt_addr;
+  logic [MEM_PORTS-1:0][PT_DATA_W-1:0]     pt_data;
   logic [1:0]                          hdr_valid, hdr_err;
   logic [1:0][PT_AW-1:0]               hdr_n_pts;
   logic [1:0][SLOT_W:0]                hdr_n_cells;
@@ -52,6 +54,7 @@ module cse_system
 
   cse_top #(
       .N_CU(N_CU),
+      .SHARED_ENV(SHARED_ENV),
       .INPUT_FIFO_DEPTH(INPUT_FIFO_DEPTH),
       .RESPONSE_FIFO_DEPTH(RESPONSE_FIFO_DEPTH),
       .KILL_ENABLE(KILL_ENABLE),
@@ -71,7 +74,7 @@ module cse_system
       .pt_addr, .pt_data, .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_glo, .hdr_ghi
   );
 
-  cse_env_mem #(.NRD(N_CU), .N_BUF(N_BUF)) u_env_mem (
+  cse_env_mem #(.NRD(MEM_PORTS), .N_BUF(N_BUF)) u_env_mem (
       .clk,
       .rd_buf,
       .dir_addr, .dir_data,

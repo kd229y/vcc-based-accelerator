@@ -4,8 +4,15 @@ VERI    ?= verilator
 PKG     := rtl/common/ple_cse_pkg.sv
 CSE_PKG := rtl/cse/cse_cu_pkg.sv
 CSE_RTL := $(CSE_PKG) rtl/cse/cse_fifo.sv rtl/cse/cse_query_fifo.sv rtl/cse/cse_dispatcher.sv \
-           rtl/cse/cse_receiver.sv rtl/cse/cse_cu.sv rtl/cse/cse_env_mem.sv rtl/cse/cse_top.sv \
+           rtl/cse/cse_receiver.sv rtl/cse/cse_cu.sv rtl/cse/cse_mem_rr_arb.sv rtl/cse/cse_env_mem.sv rtl/cse/cse_top.sv \
            rtl/cse/cse_system.sv
+VCC_RR_RTL := rtl/vcc/cse_vcc_pkg.sv rtl/vcc/cse_vcc_adapter.sv \
+              rtl/vcc/cse_vcc_system.sv rtl/vcc/cse_vcc_build_system.sv
+VCC_BUILD_RTL_TEST := $(abspath ../rtl/ram_sdp.v) $(abspath ../rtl/stage_a.v) $(BUILD)/rr_build_engine_verilator.v
+$(BUILD)/rr_build_engine_verilator.v: $(abspath ../rtl/build_engine.v) scripts/verilator_build_engine.py
+	@mkdir -p $(BUILD)
+	python3 scripts/verilator_build_engine.py $< $@
+
 VFLAGS  := -Wall --assert -Irtl/common
 PLE_PKG := rtl/ple/ple_pkg.sv
 FXDIR   := $(abspath ../../sw_rrtc/fx)
@@ -21,7 +28,7 @@ FXLIB_SRC := $(FXDIR)/fx_ref.c $(FXDIR)/fx_env.c $(FXDIR)/fx_ref_stub.c $(SRCDIR
 DPI     := -LDFLAGS $(FXLIB) -LDFLAGS -lm
 TBFLAGS := --binary --timing --assert -Wno-fatal -Irtl/common
 
-.PHONY: test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
+.PHONY: test-cse-mem-rr test-cse-rr test-ple-cse-rr test-cse-vcc-build-rr lint-vcc-rr test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
 
 # every RTL file must lint clean
 lint:
@@ -85,6 +92,32 @@ test-env-mem: $(BUILD)/tb_env_mem/Vtb_env_mem $(BUILD)/tb_env_mem_1buf/Vtb_env_m
 	@for f in dir cell ptx pty ptz; do \
 	  cmp -s $(BUILD)/tb_env_mem_small/buf0_$$f.hex $(TRACE)/s0_p1_$$f.hex && echo "depth 512/8192 buf0 $$f OK" || echo "depth 512/8192 buf0 $$f DIFF"; done
 
+$(BUILD)/tb_cse_mem_rr_arb/Vtb_cse_mem_rr_arb: rtl/cse/cse_mem_rr_arb.sv tb/tb_cse_mem_rr_arb.sv
+	@mkdir -p $(BUILD)/tb_cse_mem_rr_arb
+	$(VERI) $(TBFLAGS) -Mdir $(BUILD)/tb_cse_mem_rr_arb --top-module tb_cse_mem_rr_arb \
+	    rtl/cse/cse_mem_rr_arb.sv tb/tb_cse_mem_rr_arb.sv -o Vtb_cse_mem_rr_arb >/dev/null
+
+test-cse-mem-rr: $(BUILD)/tb_cse_mem_rr_arb/Vtb_cse_mem_rr_arb
+	$(BUILD)/tb_cse_mem_rr_arb/Vtb_cse_mem_rr_arb
+
+lint-vcc-rr: $(BUILD)/rr_build_engine_verilator.v
+	$(VERI) --lint-only $(VFLAGS) -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-BLKSEQ -Wno-DECLFILENAME \
+	    $(PKG) $(PLE_PKG) rtl/ple/ple_robot_pkg.sv \
+	    $(filter-out rtl/ple/ple_pkg.sv rtl/ple/ple_robot_pkg.sv,$(wildcard rtl/ple/*.sv)) \
+	    $(CSE_RTL) $(VCC_RR_RTL) rtl/ple_cse_vcc_build_top.sv $(VCC_BUILD_RTL_TEST) \
+	    --top-module ple_cse_vcc_build_top
+
+$(BUILD)/tb_cse_vcc_build_rr/Vtb_cse_vcc_build: $(PKG) $(CSE_RTL) $(VCC_RR_RTL) $(VCC_BUILD_RTL_TEST) tb/tb_cse_vcc_build.sv
+	@mkdir -p $(BUILD)/tb_cse_vcc_build_rr
+	$(VERI) $(TBFLAGS) -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-BLKSEQ \
+	    -Mdir $(BUILD)/tb_cse_vcc_build_rr --top-module tb_cse_vcc_build \
+	    $(PKG) $(CSE_RTL) $(VCC_RR_RTL) $(VCC_BUILD_RTL_TEST) tb/tb_cse_vcc_build.sv -o Vtb_cse_vcc_build >/dev/null
+
+test-cse-vcc-build-rr: $(BUILD)/tb_cse_vcc_build_rr/Vtb_cse_vcc_build
+	@for s in s0_pkgvec s1_shelf s2_edge s4_inf s5_empty s6_dense; do \
+	  $< +dir=$(abspath ../vectors)/$$s || exit $$?; \
+	done
+
 # Full-array golden trace replay with randomized response backpressure.
 $(BUILD)/tb_cse_trace/Vtb_cse_trace: $(PKG) $(CSE_RTL) tb/ple_cse_if_checker.sv tb/tb_cse_trace.sv
 	@mkdir -p $(BUILD)/tb_cse_trace
@@ -112,6 +145,15 @@ test-cse-unit: $(BUILD)/tb_cse_qfifo1/Vtb_cse_query_fifo $(BUILD)/tb_cse_qfifo3/
 	@$< | grep TB_CSE_QFIFO
 	@$(BUILD)/tb_cse_qfifo3/Vtb_cse_query_fifo | grep TB_CSE_QFIFO
 	@$(BUILD)/tb_cse_arbiters/Vtb_cse_arbiters | grep TB_CSE_ARBITERS
+
+$(BUILD)/tb_cse_trace_rr/Vtb_cse_trace: $(PKG) $(CSE_RTL) tb/ple_cse_if_checker.sv tb/tb_cse_trace.sv
+	@mkdir -p $(BUILD)/tb_cse_trace_rr
+	$(VERI) $(TBFLAGS) -Mdir $(BUILD)/tb_cse_trace_rr -GSHARED_ENV=1 \
+	    --top-module tb_cse_trace $(PKG) $(CSE_RTL) tb/ple_cse_if_checker.sv tb/tb_cse_trace.sv -o Vtb_cse_trace >/dev/null
+
+test-cse-rr: $(BUILD)/tb_cse_trace_rr/Vtb_cse_trace
+	$(BUILD)/tb_cse_trace_rr/Vtb_cse_trace +env0=$(TRACE)/s0_p1 +queries=$(TRACE)/s0_p1_seed0_queries.txt > $(BUILD)/tb_cse_trace_rr/p1.log; rc=$$?; grep -E 'TB_CSE_TRACE|ERROR|if_checker' $(BUILD)/tb_cse_trace_rr/p1.log; exit $$rc
+	$(BUILD)/tb_cse_trace_rr/Vtb_cse_trace +env0=$(TRACE)/s0_p3 +queries=$(TRACE)/s0_p3_seed0_queries.txt +kill=50 > $(BUILD)/tb_cse_trace_rr/kill_p3.log; rc=$$?; grep -E 'TB_CSE_TRACE|ERROR|if_checker' $(BUILD)/tb_cse_trace_rr/kill_p3.log; exit $$rc
 
 $(BUILD)/tb_cse_trace_1/Vtb_cse_trace: $(PKG) $(CSE_RTL) tb/ple_cse_if_checker.sv tb/tb_cse_trace.sv
 	@mkdir -p $(BUILD)/tb_cse_trace_1
@@ -351,10 +393,15 @@ test-ple-core: $(BUILD)/tb_core_h/Vtb_core $(BUILD)/tb_core_flat/Vtb_core $(BUIL
 # NCU=<n> CSE units (default 2). No auto-kill variant: the RTL CSE has no auto-kill.
 NCU ?= 2
 RTLCSE_TB := tb/cse_rtl.sv tb/ple_cse_if_checker.sv tb/tb_core.sv
-$(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core: $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(FXLIB)
+$(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core \
+$(BUILD)/tb_core_rtlcse$(NCU)_rr/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/Vtb_core: $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(FXLIB)
 	@mkdir -p $(dir $@)
-	$(VERI) $(TBFLAGS) -Mdir $(dir $@) +define+RTL_CSE +define+CSE_N_CU=$(NCU) $(if $(findstring flat,$@),-GFLAT=1) \
+	$(VERI) $(TBFLAGS) -Mdir $(dir $@) +define+RTL_CSE +define+CSE_N_CU=$(NCU) $(if $(findstring _rr,$@),+define+CSE_SHARED_ENV) $(if $(findstring flat,$@),-GFLAT=1) \
 	    --top-module tb_core $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(DPI) -o Vtb_core >/dev/null
+
+test-ple-cse-rr: $(BUILD)/tb_core_rtlcse$(NCU)_rr/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/Vtb_core
+	$(BUILD)/tb_core_rtlcse$(NCU)_rr/Vtb_core $(ARGS) > $(BUILD)/tb_core_rtlcse$(NCU)_rr/run.log; rc=$$?; grep -E 'TB_CORE|ERROR|if_checker' $(BUILD)/tb_core_rtlcse$(NCU)_rr/run.log; exit $$rc
+	$(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/Vtb_core +probs=6 +seeds=1 $(ARGS) > $(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/run.log; rc=$$?; grep -E 'TB_CORE|ERROR|if_checker' $(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/run.log; exit $$rc
 
 test-ple-cse: $(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core
 	$(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(ARGS) > $(BUILD)/tb_core_rtlcse$(NCU)/run.log; rc=$$?; grep -E 'TB_CORE|ERROR|if_checker' $(BUILD)/tb_core_rtlcse$(NCU)/run.log; exit $$rc

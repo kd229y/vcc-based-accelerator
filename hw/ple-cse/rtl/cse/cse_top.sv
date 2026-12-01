@@ -11,6 +11,7 @@ module cse_top
     parameter int unsigned CU_CELL_FIFO_DEPTH = 2,
     parameter int unsigned CU_MAX_PTS_OUTSTANDING = 8,
     parameter int unsigned CU_NCTX = 4,                 // queries held per CU (context entries)
+    parameter bit SHARED_ENV = 1'b0,                    // one round-robin read port per memory table
     parameter int unsigned N_BUF = 2                    // environment buffers (1: env_buf = 1 answers ERROR)
 ) (
     input  logic                      clk,
@@ -36,13 +37,13 @@ module cse_top
     input  logic [TAG_W-1:0]          k_tag,
     output logic                      cse_idle,
     output logic                      cse_err,
-    output logic [N_CU-1:0]                    rd_buf,
-    output logic [N_CU-1:0][DIR_AW-1:0]        dir_addr,
-    input  logic [N_CU-1:0][15:0]              dir_data,
-    output logic [N_CU-1:0][SLOT_W-1:0]        cell_addr,
-    input  logic [N_CU-1:0][127:0]             cell_data,
-    output logic [N_CU-1:0][PT_AW-1:0]         pt_addr,
-    input  logic [N_CU-1:0][PT_DATA_W-1:0]     pt_data,
+    output logic [(SHARED_ENV ? 1 : N_CU)-1:0]                    rd_buf,
+    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][DIR_AW-1:0]        dir_addr,
+    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][15:0]              dir_data,
+    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][SLOT_W-1:0]        cell_addr,
+    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][127:0]             cell_data,
+    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][PT_AW-1:0]         pt_addr,
+    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][PT_DATA_W-1:0]     pt_data,
     input  logic [1:0]                          hdr_valid,
     input  logic [1:0]                          hdr_err,
     input  logic [1:0][PT_AW-1:0]               hdr_n_pts,
@@ -82,6 +83,53 @@ module cse_top
 
   logic [31:0] outstanding;
   logic unused_status;
+
+  logic [N_CU-1:0] cu_rd_buf;
+  logic [N_CU-1:0] cu_dir_req, cu_dir_grant, cu_cell_req, cu_cell_grant;
+  logic [N_CU-1:0] cu_pt_req, cu_pt_grant;
+  logic [N_CU-1:0][DIR_AW-1:0] cu_dir_addr;
+  logic [N_CU-1:0][SLOT_W-1:0] cu_cell_addr;
+  logic [N_CU-1:0][PT_AW-1:0] cu_pt_addr;
+  logic [N_CU-1:0][15:0] cu_dir_data;
+  logic [N_CU-1:0][127:0] cu_cell_data;
+  logic [N_CU-1:0][PT_DATA_W-1:0] cu_pt_data;
+
+  if (SHARED_ENV) begin : g_shared_env
+    logic [N_CU-1:0] dir_rsp, cell_rsp, pt_rsp;
+    logic unused_buf;
+    if (N_BUF != 1) begin : g_bad_shared_buf
+      initial $error("cse_top: shared environment supports N_BUF=1 only");
+    end
+    assign unused_buf = ^cu_rd_buf;
+    assign rd_buf = '0;
+    cse_mem_rr_arb #(.N_CU(N_CU), .AW(DIR_AW)) u_dir_rr (
+      .clk, .rst_n, .req(cu_dir_req), .req_addr(cu_dir_addr),
+      .grant(cu_dir_grant), .mem_addr(dir_addr[0]), .rsp_valid(dir_rsp));
+    cse_mem_rr_arb #(.N_CU(N_CU), .AW(SLOT_W)) u_cell_rr (
+      .clk, .rst_n, .req(cu_cell_req), .req_addr(cu_cell_addr),
+      .grant(cu_cell_grant), .mem_addr(cell_addr[0]), .rsp_valid(cell_rsp));
+    cse_mem_rr_arb #(.N_CU(N_CU), .AW(PT_AW)) u_pt_rr (
+      .clk, .rst_n, .req(cu_pt_req), .req_addr(cu_pt_addr),
+      .grant(cu_pt_grant), .mem_addr(pt_addr[0]), .rsp_valid(pt_rsp));
+    for (genvar i = 0; i < N_CU; ++i) begin : g_response
+      assign cu_dir_data[i] = dir_rsp[i] ? dir_data[0] : '0;
+      assign cu_cell_data[i] = cell_rsp[i] ? cell_data[0] : '0;
+      assign cu_pt_data[i] = pt_rsp[i] ? pt_data[0] : '0;
+    end
+  end else begin : g_dedicated_env
+    logic unused_reqs;
+    assign unused_reqs = ^{cu_dir_req, cu_cell_req, cu_pt_req};
+    assign rd_buf = cu_rd_buf;
+    assign dir_addr = cu_dir_addr;
+    assign cell_addr = cu_cell_addr;
+    assign pt_addr = cu_pt_addr;
+    assign cu_dir_data = dir_data;
+    assign cu_cell_data = cell_data;
+    assign cu_pt_data = pt_data;
+    assign cu_dir_grant = '1;
+    assign cu_cell_grant = '1;
+    assign cu_pt_grant = '1;
+  end
 
   if (N_CU < 1 || INPUT_FIFO_DEPTH < 1 || RESPONSE_FIFO_DEPTH < 1) begin : g_bad_config
     $error("cse_top: N_CU and FIFO depths must be at least one");
@@ -161,10 +209,13 @@ module cse_top
         .r_valid(cu_r_valid[i]), .r_ready(cu_r_ready[i]), .r_payload(cu_r_payload[i]),
         .kill_gen(kill_gen_eff), .kill_fire(k_fire), .kill_payload,
         .cse_idle(cu_idle[i]), .cse_err(cu_err[i]),
-        .mem_rd_buf(rd_buf[i]),
-        .mem_dir_addr(dir_addr[i]), .mem_dir_data(dir_data[i]),
-        .mem_cell_addr(cell_addr[i]), .mem_cell_data(cell_data[i]),
-        .mem_pt_addr(pt_addr[i]), .mem_pt_data(pt_data[i]),
+        .mem_rd_buf(cu_rd_buf[i]),
+        .mem_dir_req(cu_dir_req[i]), .mem_dir_grant(cu_dir_grant[i]),
+        .mem_dir_addr(cu_dir_addr[i]), .mem_dir_data(cu_dir_data[i]),
+        .mem_cell_req(cu_cell_req[i]), .mem_cell_grant(cu_cell_grant[i]),
+        .mem_cell_addr(cu_cell_addr[i]), .mem_cell_data(cu_cell_data[i]),
+        .mem_pt_req(cu_pt_req[i]), .mem_pt_grant(cu_pt_grant[i]),
+        .mem_pt_addr(cu_pt_addr[i]), .mem_pt_data(cu_pt_data[i]),
         .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_glo, .hdr_ghi
     );
 

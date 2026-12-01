@@ -37,6 +37,12 @@ module cse_rtl
     output logic                      cse_err
 );
 
+`ifdef CSE_SHARED_ENV
+  localparam bit SHARED_ENV = 1'b1;
+`else
+  localparam bit SHARED_ENV = 1'b0;
+`endif
+
   import "DPI-C" function int fx_ref_env_word(input int region, input int addr, input int w);
 
   if (AK) begin : g_bad_ak
@@ -48,13 +54,14 @@ module cse_rtl
   int mode = 0, lat = 0, ii = 0, nu = 0, fd = 0, lanes = 0;
   longint unsigned work_cycles = 0, busy_unit_cycles = 0, fifo_full_cycles = 0;
 
-  logic [N_CU-1:0]                rd_buf;
-  logic [N_CU-1:0][DIR_AW-1:0]    dir_addr;
-  logic [N_CU-1:0][15:0]          dir_data;
-  logic [N_CU-1:0][SLOT_W-1:0]    cell_addr;
-  logic [N_CU-1:0][127:0]         cell_data;
-  logic [N_CU-1:0][PT_AW-1:0]     pt_addr;
-  logic [N_CU-1:0][PT_DATA_W-1:0] pt_data;
+  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+  logic [MEM_PORTS-1:0]                rd_buf;
+  logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
+  logic [MEM_PORTS-1:0][15:0]          dir_data;
+  logic [MEM_PORTS-1:0][SLOT_W-1:0]    cell_addr;
+  logic [MEM_PORTS-1:0][127:0]         cell_data;
+  logic [MEM_PORTS-1:0][PT_AW-1:0]     pt_addr;
+  logic [MEM_PORTS-1:0][PT_DATA_W-1:0] pt_data;
   logic [1:0]                     hdr_valid, hdr_err;
   logic [1:0][PT_AW-1:0]          hdr_n_pts;
   logic [1:0][SLOT_W:0]           hdr_n_cells;
@@ -71,7 +78,7 @@ module cse_rtl
 `ifndef CSE_NCTX
 `define CSE_NCTX 4
 `endif
-  cse_top #(.N_CU(N_CU), .N_BUF(1), .INPUT_FIFO_DEPTH(`CSE_QDEPTH), .CU_NCTX(`CSE_NCTX)) u_top (
+  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .N_BUF(1), .INPUT_FIFO_DEPTH(`CSE_QDEPTH), .CU_NCTX(`CSE_NCTX)) u_top (
       .clk, .rst_n,
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status,
@@ -79,8 +86,11 @@ module cse_rtl
       .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_glo, .hdr_ghi);
 
-  cse_env_mem #(.NRD(N_CU)) u_mem (
-      .clk, .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
+  cse_env_mem #(.NRD(MEM_PORTS)) u_mem (
+      .clk, .rd_buf,
+      .dir_addr, .dir_data,
+      .cell_addr, .cell_data,
+      .pt_addr, .pt_data,
       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_n_cells, .hdr_glo, .hdr_ghi,
       .wr_en, .wr_buf(1'b0), .wr_region, .wr_addr, .wr_data);
 

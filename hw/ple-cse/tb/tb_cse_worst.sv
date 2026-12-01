@@ -28,7 +28,7 @@ module tb_cse_worst;
   cell_t dense_cell;
   longint unsigned cycles, accepted_at, latency;
 
-  cse_cu dut (.*);
+  cse_cu dut (.mem_dir_req(), .mem_dir_grant(1'b1), .mem_cell_req(), .mem_cell_grant(1'b1), .mem_pt_req(), .mem_pt_grant(1'b1), .*);
 
   always_comb begin
     dense_cell = '0;

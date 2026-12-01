@@ -28,10 +28,16 @@ module cse_cu
     output logic                       cse_idle,
     output logic                       cse_err,
     output logic                       mem_rd_buf,
+    output logic                       mem_dir_req,
+    input  logic                       mem_dir_grant,
     output logic [DIR_AW-1:0]          mem_dir_addr,
     input  logic [15:0]                mem_dir_data,
+    output logic                       mem_cell_req,
+    input  logic                       mem_cell_grant,
     output logic [SLOT_W-1:0]          mem_cell_addr,
     input  logic [127:0]               mem_cell_data,
+    output logic                       mem_pt_req,
+    input  logic                       mem_pt_grant,
     output logic [PT_AW-1:0]           mem_pt_addr,
     input  logic [PT_DATA_W-1:0]       mem_pt_data,
     input  logic [1:0]                 hdr_valid,
@@ -48,7 +54,7 @@ module cse_cu
   localparam logic signed [18:0] GRID_LAST = 19'(ENV_G-1);
 
   typedef logic [IDW-1:0] id_t;
-  typedef enum logic [1:0] {S2_IDLE, S2_DIR_WAIT, S2_CELL_WAIT, S2_OUT} s2_state_e;
+  typedef enum logic [2:0] {S2_IDLE, S2_DIR_WAIT, S2_CELL_REQ, S2_CELL_WAIT, S2_OUT} s2_state_e;
 
   typedef struct packed {
     logic [2:0][4:0] lo;
@@ -128,6 +134,7 @@ module cse_cu
 
   s2_state_e s2_state;
   voxel_t s2_voxel;
+  logic [SLOT_W-1:0] s2_cell_slot;
   cell_tok_t s2_out_payload;
   logic s2_out_valid, s2_out_ready;
   dir_t dir_word;
@@ -141,7 +148,7 @@ module cse_cu
   logic [PT_AW-1:0] s3_issue_addr;
   logic [COUNT_W-1:0] s3_issue_left;
   logic [PEND_W-1:0] s3_pending;
-  logic pt_issue, pt_return_valid;
+  logic pt_want, pt_issue, pt_return_valid;
   logic d0_valid, d1_valid, d2_valid;
   cse_dist_d0_t d0_payload;
   cse_dist_d1_t d1_payload;
@@ -343,19 +350,16 @@ module cse_cu
   // S2: one-at-a-time DIR/CELL lookup and conservative sphere-box rejection.
   assign dir_word  = dir_t'(mem_dir_data);
   assign cell_word = cell_t'(mem_cell_data);
-  assign voxel_ready = (s2_state == S2_IDLE);
+  assign mem_dir_req = (s2_state == S2_IDLE) && voxel_valid &&
+                       (voxel_payload.kind == CSE_VOXEL) && !canc[voxel_payload.id];
+  assign voxel_ready = (s2_state == S2_IDLE) && (!mem_dir_req || mem_dir_grant);
+  assign mem_dir_addr = mem_dir_req ? voxel_payload.dir_addr : '0;
+  assign mem_cell_req = ((s2_state == S2_DIR_WAIT) && !canc[s2_voxel.id] && dir_word.occ) ||
+                        ((s2_state == S2_CELL_REQ) && !canc[s2_voxel.id]);
+  assign mem_cell_addr = (s2_state == S2_CELL_REQ) ? s2_cell_slot :
+                         ((s2_state == S2_DIR_WAIT) ? dir_word.slot : '0);
   assign s2_out_valid = (s2_state == S2_OUT);
   assign s2_bnd = c_bnd[s2_voxel.id];
-
-  always_comb begin : p_s2_memory
-    mem_dir_addr  = '0;
-    mem_cell_addr = '0;
-    if ((s2_state == S2_IDLE) && voxel_valid && (voxel_payload.kind == CSE_VOXEL) &&
-        !canc[voxel_payload.id])
-      mem_dir_addr = voxel_payload.dir_addr;
-    if ((s2_state == S2_DIR_WAIT) && !canc[s2_voxel.id] && dir_word.occ)
-      mem_cell_addr = dir_word.slot;
-  end
 
   always_ff @(posedge clk) begin : p_s2_fsm
     logic signed [18:0] org_x, org_y, org_z;
@@ -364,11 +368,12 @@ module cse_cu
     if (!rst_n) begin
       s2_state       <= S2_IDLE;
       s2_voxel       <= '0;
+      s2_cell_slot   <= '0;
       s2_out_payload <= '0;
     end else begin
       unique case (s2_state)
         S2_IDLE: begin
-          if (voxel_valid) begin
+          if (voxel_valid && voxel_ready) begin
             if (voxel_payload.kind == CSE_VOXEL_END) begin
               s2_out_payload.kind  <= CSE_CELL_END;
               s2_out_payload.id    <= voxel_payload.id;
@@ -385,8 +390,13 @@ module cse_cu
           if (canc[s2_voxel.id] || !dir_word.occ) begin
             s2_state <= S2_IDLE;
           end else begin
-            s2_state <= S2_CELL_WAIT;
+            s2_cell_slot <= dir_word.slot;
+            s2_state <= mem_cell_grant ? S2_CELL_WAIT : S2_CELL_REQ;
           end
+        end
+        S2_CELL_REQ: begin
+          if (canc[s2_voxel.id]) s2_state <= S2_IDLE;
+          else if (mem_cell_grant) s2_state <= S2_CELL_WAIT;
         end
         S2_CELL_WAIT: begin
           org_x = $signed({3'b000, s2_voxel.gx, {ENV_QSHIFT{1'b0}}});
@@ -438,8 +448,10 @@ module cse_cu
   // S3: issue at most one point per cycle and drain a fixed D0-D3 distance pipeline.
   assign s3c = c_pt[s3_id];
   assign cell_ready = !s3_ball_active || (!s3_cell_active && !s3_end_seen);
-  assign pt_issue = s3_cell_active && !canc[s3_id] && !s3_hit_seen &&
-                    ((s3_pending < PEND_W'(MAX_PTS_OUTSTANDING)) || d2_valid);
+  assign pt_want = s3_cell_active && !canc[s3_id] && !s3_hit_seen &&
+                   ((s3_pending < PEND_W'(MAX_PTS_OUTSTANDING)) || d2_valid);
+  assign mem_pt_req = pt_want;
+  assign pt_issue = pt_want && mem_pt_grant;
   assign mem_pt_addr = s3_issue_addr;
   assign d0_dx_ext = {{19{d0_payload.dx[18]}}, d0_payload.dx};
   assign d0_dy_ext = {{19{d0_payload.dy[18]}}, d0_payload.dy};
@@ -627,10 +639,8 @@ module cse_cu
     end else begin
       if (q_fire) stat_queries <= stat_queries + 1;
       if (r_fire) stat_responses <= stat_responses + 1;
-      if ((s2_state == S2_IDLE) && voxel_valid && (voxel_payload.kind == CSE_VOXEL) &&
-          !canc[voxel_payload.id]) stat_dir_reads <= stat_dir_reads + 1;
-      if ((s2_state == S2_DIR_WAIT) && !canc[s2_voxel.id] && dir_word.occ)
-        stat_cell_reads <= stat_cell_reads + 1;
+      if (mem_dir_req && mem_dir_grant) stat_dir_reads <= stat_dir_reads + 1;
+      if (mem_cell_req && mem_cell_grant) stat_cell_reads <= stat_cell_reads + 1;
       if (pt_issue) stat_point_reads <= stat_point_reads + 1;
     end
   end

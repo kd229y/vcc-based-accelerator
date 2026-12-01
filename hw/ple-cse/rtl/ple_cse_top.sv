@@ -4,6 +4,7 @@ module ple_cse_top
   import ple_cse_pkg::*;
 #(
     parameter int unsigned N_CU  = 2,
+    parameter bit          SHARED_ENV = 1'b0,
     parameter int          N_BUF = 1,      // environment buffers (1 or 2); MODE.env_buf must be 0 when 1
     parameter int unsigned Q_DEPTH = 2     // CSE input FIFO depth (2 was faster than 8 on tb_core, records/20261125-cse-resource.md)
 ) (
@@ -42,13 +43,14 @@ module ple_cse_top
   logic                      r_valid, r_ready, k_valid, k_ready, k_all, cse_idle, cse_err;
   logic [1:0]                r_status;
 
-  logic [N_CU-1:0]                rd_buf;
-  logic [N_CU-1:0][DIR_AW-1:0]    dir_addr;
-  logic [N_CU-1:0][15:0]          dir_data;
-  logic [N_CU-1:0][SLOT_W-1:0]    cell_addr;
-  logic [N_CU-1:0][127:0]         cell_data;
-  logic [N_CU-1:0][PT_AW-1:0]     pt_addr;
-  logic [N_CU-1:0][PT_DATA_W-1:0] pt_data;
+  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+  logic [MEM_PORTS-1:0]                rd_buf;
+  logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
+  logic [MEM_PORTS-1:0][15:0]          dir_data;
+  logic [MEM_PORTS-1:0][SLOT_W-1:0]    cell_addr;
+  logic [MEM_PORTS-1:0][127:0]         cell_data;
+  logic [MEM_PORTS-1:0][PT_AW-1:0]     pt_addr;
+  logic [MEM_PORTS-1:0][PT_DATA_W-1:0] pt_data;
   logic [1:0]                     hdr_valid, hdr_err;
   logic [1:0][PT_AW-1:0]          hdr_n_pts;
   logic [1:0][SLOT_W:0]           hdr_n_cells;
@@ -62,15 +64,18 @@ module ple_cse_top
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err);
 
-  cse_top #(.N_CU(N_CU), .N_BUF(N_BUF), .INPUT_FIFO_DEPTH(Q_DEPTH)) u_cse (
+  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .N_BUF(N_BUF), .INPUT_FIFO_DEPTH(Q_DEPTH)) u_cse (
       .clk, .rst_n,
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err,
       .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_glo, .hdr_ghi);
 
-  cse_env_mem #(.NRD(N_CU), .N_BUF(N_BUF)) u_env (
-      .clk, .rd_buf, .dir_addr, .dir_data, .cell_addr, .cell_data, .pt_addr, .pt_data,
+  cse_env_mem #(.NRD(MEM_PORTS), .N_BUF(N_BUF)) u_env (
+      .clk, .rd_buf,
+      .dir_addr, .dir_data,
+      .cell_addr, .cell_data,
+      .pt_addr, .pt_data,
       .hdr_valid, .hdr_err, .hdr_n_pts, .hdr_n_cells, .hdr_glo, .hdr_ghi,
       .wr_en(env_wr_en), .wr_buf(env_wr_buf), .wr_region(env_wr_region), .wr_addr(env_wr_addr), .wr_data(env_wr_data));
 
