@@ -5,7 +5,8 @@ module tb_cse_trace #(
     parameter int unsigned RD = 8,
     parameter int unsigned NB = 1,                       // environment buffers; 2 with +env1 and +queries1
     parameter int unsigned CX = 4,
-    parameter bit SHARED_ENV = 1'b0                        // context entries per CU
+    parameter bit SHARED_ENV = 1'b0,
+    parameter int unsigned SHARED_ENV_PORTS = 1
 );
   import ple_cse_pkg::*;
 
@@ -38,7 +39,7 @@ module tb_cse_trace #(
   int unsigned n_sent, n_recv, errors;
   logic [15:0] lfsr;
 
-  cse_system #(.N_CU(NC), .INPUT_FIFO_DEPTH(ID), .RESPONSE_FIFO_DEPTH(RD), .N_BUF(NB), .CU_NCTX(CX), .SHARED_ENV(SHARED_ENV)) dut (.*);
+  cse_system #(.N_CU(NC), .INPUT_FIFO_DEPTH(ID), .RESPONSE_FIFO_DEPTH(RD), .N_BUF(NB), .CU_NCTX(CX), .SHARED_ENV(SHARED_ENV), .SHARED_ENV_PORTS(SHARED_ENV_PORTS)) dut (.*);
   ple_cse_if_checker #(.AUTO_KILL(1'b0)) u_checker (.*);
 
   always_ff @(posedge clk) begin

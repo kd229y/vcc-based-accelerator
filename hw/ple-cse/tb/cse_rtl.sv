@@ -54,7 +54,13 @@ module cse_rtl
   int mode = 0, lat = 0, ii = 0, nu = 0, fd = 0, lanes = 0;
   longint unsigned work_cycles = 0, busy_unit_cycles = 0, fifo_full_cycles = 0;
 
-  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+`ifdef CSE_SHARED_ENV_DUAL
+  localparam int SHARED_ENV_PORTS = 2;
+`else
+  localparam int SHARED_ENV_PORTS = 1;
+`endif
+
+  localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
   logic [MEM_PORTS-1:0]                rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
   logic [MEM_PORTS-1:0][15:0]          dir_data;
@@ -78,7 +84,7 @@ module cse_rtl
 `ifndef CSE_NCTX
 `define CSE_NCTX 4
 `endif
-  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .N_BUF(1), .INPUT_FIFO_DEPTH(`CSE_QDEPTH), .CU_NCTX(`CSE_NCTX)) u_top (
+  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .SHARED_ENV_PORTS(SHARED_ENV_PORTS), .N_BUF(1), .INPUT_FIFO_DEPTH(`CSE_QDEPTH), .CU_NCTX(`CSE_NCTX)) u_top (
       .clk, .rst_n,
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status,

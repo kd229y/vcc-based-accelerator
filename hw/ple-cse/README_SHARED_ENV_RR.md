@@ -1,5 +1,7 @@
 # Four CUs sharing the VCC environment read ports
 
+Historical single-read baseline at commit abfe1ab on branch feat/cse-env-rr-arb. The dual-read experiment and current test targets are described in README_DUAL_ENV.md.
+
 Branch: feat/cse-env-rr-arb (based on feature/ple-cse-v2 at 57df108).
 
 ## Interface and timing

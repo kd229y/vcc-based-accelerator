@@ -11,7 +11,8 @@ module cse_top
     parameter int unsigned CU_CELL_FIFO_DEPTH = 2,
     parameter int unsigned CU_MAX_PTS_OUTSTANDING = 8,
     parameter int unsigned CU_NCTX = 4,                 // queries held per CU (context entries)
-    parameter bit SHARED_ENV = 1'b0,                    // one round-robin read port per memory table
+    parameter bit SHARED_ENV = 1'b0,                    // round-robin memory sharing
+    parameter int unsigned SHARED_ENV_PORTS = 1,         // one or two reads per table per cycle
     parameter int unsigned N_BUF = 2                    // environment buffers (1: env_buf = 1 answers ERROR)
 ) (
     input  logic                      clk,
@@ -37,13 +38,13 @@ module cse_top
     input  logic [TAG_W-1:0]          k_tag,
     output logic                      cse_idle,
     output logic                      cse_err,
-    output logic [(SHARED_ENV ? 1 : N_CU)-1:0]                    rd_buf,
-    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][DIR_AW-1:0]        dir_addr,
-    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][15:0]              dir_data,
-    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][SLOT_W-1:0]        cell_addr,
-    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][127:0]             cell_data,
-    output logic [(SHARED_ENV ? 1 : N_CU)-1:0][PT_AW-1:0]         pt_addr,
-    input  logic [(SHARED_ENV ? 1 : N_CU)-1:0][PT_DATA_W-1:0]     pt_data,
+    output logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0]                    rd_buf,
+    output logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][DIR_AW-1:0]        dir_addr,
+    input  logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][15:0]              dir_data,
+    output logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][SLOT_W-1:0]        cell_addr,
+    input  logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][127:0]             cell_data,
+    output logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][PT_AW-1:0]         pt_addr,
+    input  logic [(SHARED_ENV ? SHARED_ENV_PORTS : N_CU)-1:0][PT_DATA_W-1:0]     pt_data,
     input  logic [1:0]                          hdr_valid,
     input  logic [1:0]                          hdr_err,
     input  logic [1:0][PT_AW-1:0]               hdr_n_pts,
@@ -95,26 +96,47 @@ module cse_top
   logic [N_CU-1:0][PT_DATA_W-1:0] cu_pt_data;
 
   if (SHARED_ENV) begin : g_shared_env
-    logic [N_CU-1:0] dir_rsp, cell_rsp, pt_rsp;
+    logic [SHARED_ENV_PORTS-1:0][N_CU-1:0] dir_rsp, cell_rsp, pt_rsp;
     logic unused_buf;
-    if (N_BUF != 1) begin : g_bad_shared_buf
-      initial $error("cse_top: shared environment supports N_BUF=1 only");
+    if (N_BUF != 1 || (SHARED_ENV_PORTS != 1 && SHARED_ENV_PORTS != 2)) begin : g_bad_shared_config
+      initial $error("cse_top: shared environment requires N_BUF=1 and one or two read ports");
     end
     assign unused_buf = ^cu_rd_buf;
     assign rd_buf = '0;
-    cse_mem_rr_arb #(.N_CU(N_CU), .AW(DIR_AW)) u_dir_rr (
-      .clk, .rst_n, .req(cu_dir_req), .req_addr(cu_dir_addr),
-      .grant(cu_dir_grant), .mem_addr(dir_addr[0]), .rsp_valid(dir_rsp));
-    cse_mem_rr_arb #(.N_CU(N_CU), .AW(SLOT_W)) u_cell_rr (
-      .clk, .rst_n, .req(cu_cell_req), .req_addr(cu_cell_addr),
-      .grant(cu_cell_grant), .mem_addr(cell_addr[0]), .rsp_valid(cell_rsp));
-    cse_mem_rr_arb #(.N_CU(N_CU), .AW(PT_AW)) u_pt_rr (
-      .clk, .rst_n, .req(cu_pt_req), .req_addr(cu_pt_addr),
-      .grant(cu_pt_grant), .mem_addr(pt_addr[0]), .rsp_valid(pt_rsp));
+    if (SHARED_ENV_PORTS == 1) begin : g_one_read
+      cse_mem_rr_arb #(.N_CU(N_CU), .AW(DIR_AW)) u_dir_rr (
+        .clk, .rst_n, .req(cu_dir_req), .req_addr(cu_dir_addr),
+        .grant(cu_dir_grant), .mem_addr(dir_addr[0]), .rsp_valid(dir_rsp[0]));
+      cse_mem_rr_arb #(.N_CU(N_CU), .AW(SLOT_W)) u_cell_rr (
+        .clk, .rst_n, .req(cu_cell_req), .req_addr(cu_cell_addr),
+        .grant(cu_cell_grant), .mem_addr(cell_addr[0]), .rsp_valid(cell_rsp[0]));
+      cse_mem_rr_arb #(.N_CU(N_CU), .AW(PT_AW)) u_pt_rr (
+        .clk, .rst_n, .req(cu_pt_req), .req_addr(cu_pt_addr),
+        .grant(cu_pt_grant), .mem_addr(pt_addr[0]), .rsp_valid(pt_rsp[0]));
+    end else begin : g_two_reads
+      cse_mem_rr_arb2 #(.N_CU(N_CU), .AW(DIR_AW)) u_dir_rr (
+        .clk, .rst_n, .req(cu_dir_req), .req_addr(cu_dir_addr),
+        .grant(cu_dir_grant), .mem_addr(dir_addr), .rsp_owner(dir_rsp));
+      cse_mem_rr_arb2 #(.N_CU(N_CU), .AW(SLOT_W)) u_cell_rr (
+        .clk, .rst_n, .req(cu_cell_req), .req_addr(cu_cell_addr),
+        .grant(cu_cell_grant), .mem_addr(cell_addr), .rsp_owner(cell_rsp));
+      cse_mem_rr_arb2 #(.N_CU(N_CU), .AW(PT_AW)) u_pt_rr (
+        .clk, .rst_n, .req(cu_pt_req), .req_addr(cu_pt_addr),
+        .grant(cu_pt_grant), .mem_addr(pt_addr), .rsp_owner(pt_rsp));
+    end
     for (genvar i = 0; i < N_CU; ++i) begin : g_response
-      assign cu_dir_data[i] = dir_rsp[i] ? dir_data[0] : '0;
-      assign cu_cell_data[i] = cell_rsp[i] ? cell_data[0] : '0;
-      assign cu_pt_data[i] = pt_rsp[i] ? pt_data[0] : '0;
+      if (SHARED_ENV_PORTS == 1) begin : g_one
+        assign cu_dir_data[i] = dir_rsp[0][i] ? dir_data[0] : '0;
+        assign cu_cell_data[i] = cell_rsp[0][i] ? cell_data[0] : '0;
+        assign cu_pt_data[i] = pt_rsp[0][i] ? pt_data[0] : '0;
+      end else begin : g_two
+        assign cu_dir_data[i] = (dir_rsp[0][i] ? dir_data[0] : '0) |
+                                (dir_rsp[1][i] ? dir_data[1] : '0);
+        assign cu_cell_data[i] = (cell_rsp[0][i] ? cell_data[0] : '0) |
+                                 (cell_rsp[1][i] ? cell_data[1] : '0);
+        assign cu_pt_data[i] = (pt_rsp[0][i] ? pt_data[0] : '0) |
+                               (pt_rsp[1][i] ? pt_data[1] : '0);
+      end
     end
   end else begin : g_dedicated_env
     logic unused_reqs;

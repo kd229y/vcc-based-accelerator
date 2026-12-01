@@ -53,13 +53,13 @@ module cse_vcc_build_system
 
   logic cell_overflow;
   logic [15:0] unused_cnt_data;
-  logic [VCC_CID_AW-1:0] env_cid_addr;
-  logic [15:0] env_cid_data;
-  logic [VCC_CELL_AW-1:0] env_cell_addr;
-  logic [31:0] env_sc_data;
-  logic [95:0] env_box_data;
-  logic [VCC_PT_AW-1:0] env_pt_addr;
-  logic [47:0] env_pt_data;
+  logic [1:0][VCC_CID_AW-1:0] env_cid_addr;
+  logic [1:0][15:0] env_cid_data;
+  logic [1:0][VCC_CELL_AW-1:0] env_cell_addr;
+  logic [1:0][31:0] env_sc_data;
+  logic [1:0][95:0] env_box_data;
+  logic [1:0][VCC_PT_AW-1:0] env_pt_addr;
+  logic [1:0][47:0] env_pt_data;
   logic memory_busy;
 
   assign build_ready = !build_busy && cse_idle;
@@ -69,7 +69,8 @@ module cse_vcc_build_system
   build_engine #(
       .HASH_AW(VCC_PT_AW),
       .PTS_AW(VCC_PT_AW),
-      .CELL_AW(VCC_CELL_AW)
+      .CELL_AW(VCC_CELL_AW),
+      .DUAL_EXT_READ(1)
   ) u_build (
       .clk, .rst(!rst_n), .start(build_start && build_ready), .npoints(build_npoints),
       .w_valid(point_word_valid), .w_ready(point_word_ready), .w_data(point_word_data),
@@ -77,10 +78,13 @@ module cse_vcc_build_system
       .busy(build_busy), .env_valid, .done_pulse(build_done), .status(build_status),
       .cell_overflow, .kept(env_kept), .ncells(env_ncells), .culled(build_culled),
       .probes(build_probes), .cycles(build_cycles), .glo(env_glo), .ghi(env_ghi),
-      .ext_p_raddr(env_pt_addr), .ext_p_rdata(env_pt_data),
+      .ext_p_raddr(env_pt_addr[0]), .ext_p_rdata(env_pt_data[0]),
+      .ext_p_raddr2(env_pt_addr[1]), .ext_p_rdata2(env_pt_data[1]),
       .ext_cnt_raddr('0), .ext_cnt_rdata(unused_cnt_data),
-      .ext_cid_raddr(env_cid_addr), .ext_cid_rdata(env_cid_data),
-      .ext_cell_raddr(env_cell_addr), .ext_sc_rdata(env_sc_data), .ext_box_rdata(env_box_data)
+      .ext_cid_raddr(env_cid_addr[0]), .ext_cid_rdata(env_cid_data[0]),
+      .ext_cid_raddr2(env_cid_addr[1]), .ext_cid_rdata2(env_cid_data[1]),
+      .ext_cell_raddr(env_cell_addr[0]), .ext_sc_rdata(env_sc_data[0]), .ext_box_rdata(env_box_data[0]),
+      .ext_cell_raddr2(env_cell_addr[1]), .ext_sc_rdata2(env_sc_data[1]), .ext_box_rdata2(env_box_data[1])
   );
 
   cse_vcc_system u_cse (

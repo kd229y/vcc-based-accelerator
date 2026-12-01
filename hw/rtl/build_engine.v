@@ -21,7 +21,8 @@ module build_engine #(
   parameter PTS_AW     = HASH_AW,
   parameter CELL_AW    = 12,                       // MAX_CELLS = 2^CELL_AW (HW limit, reported as CAPACITY)
   parameter [31:0] RANGE_SQ = 32'd380133009,
-  parameter RAM_STYLE  = "block"
+  parameter RAM_STYLE  = "block",
+  parameter DUAL_EXT_READ = 0
 ) (
   input  wire                clk,
   input  wire                rst,
@@ -51,13 +52,20 @@ module build_engine #(
   // external read ports (valid when !busy), 1-cycle latency
   input  wire [PTS_AW-1:0]   ext_p_raddr,
   output wire [47:0]         ext_p_rdata,
+  input  wire [PTS_AW-1:0]   ext_p_raddr2,
+  output wire [47:0]         ext_p_rdata2,
   input  wire [14:0]         ext_cnt_raddr,
   output wire [15:0]         ext_cnt_rdata,
   input  wire [14:0]         ext_cid_raddr,
   output wire [15:0]         ext_cid_rdata,
+  input  wire [14:0]         ext_cid_raddr2,
+  output wire [15:0]         ext_cid_rdata2,
   input  wire [CELL_AW-1:0]  ext_cell_raddr,
   output wire [31:0]         ext_sc_rdata,    // {count[15:0], start[15:0]}
-  output wire [95:0]         ext_box_rdata    // {hi z,y,x, lo z,y,x}
+  output wire [95:0]         ext_box_rdata,   // {hi z,y,x, lo z,y,x}
+  input  wire [CELL_AW-1:0]  ext_cell_raddr2,
+  output wire [31:0]         ext_sc_rdata2,
+  output wire [95:0]         ext_box_rdata2
 );
   localparam C = (1 << HASH_AW);
   localparam MAX_CELLS = (1 << CELL_AW);
@@ -84,24 +92,56 @@ module build_engine #(
     .clk(clk), .we(cnt_we), .waddr(cnt_waddr), .wdata(cnt_wdata), .raddr(cnt_raddr), .rdata(cnt_rdata));
 
   reg        cid_we; reg [14:0] cid_waddr; reg [15:0] cid_wdata;
-  ram_sdp #(.DW(16), .AW(15), .RAM_STYLE(RAM_STYLE)) u_cid (
-    .clk(clk), .we(cid_we), .waddr(cid_waddr), .wdata(cid_wdata), .raddr(ext_cid_raddr), .rdata(ext_cid_rdata));
+  generate if (DUAL_EXT_READ) begin : g_cid_dual
+    ram_tdp_1w2r #(.DW(16), .AW(15), .RAM_STYLE(RAM_STYLE)) u_cid (
+      .clk(clk), .we_a(cid_we), .addr_a(cid_we ? cid_waddr : ext_cid_raddr2),
+      .wdata_a(cid_wdata), .rdata_a(ext_cid_rdata2),
+      .addr_b(ext_cid_raddr), .rdata_b(ext_cid_rdata));
+  end else begin : g_cid_single
+    ram_sdp #(.DW(16), .AW(15), .RAM_STYLE(RAM_STYLE)) u_cid (
+      .clk(clk), .we(cid_we), .waddr(cid_waddr), .wdata(cid_wdata), .raddr(ext_cid_raddr), .rdata(ext_cid_rdata));
+    assign ext_cid_rdata2 = 16'd0;
+  end endgenerate
 
   reg               p_we; reg [PTS_AW-1:0] p_waddr; reg [47:0] p_wdata;
   reg [PTS_AW-1:0]  p_raddr; wire [47:0] p_rdata;
-  ram_sdp #(.DW(48), .AW(PTS_AW), .DEPTH(MAX_POINTS), .RAM_STYLE(RAM_STYLE)) u_pts (
-    .clk(clk), .we(p_we), .waddr(p_waddr), .wdata(p_wdata), .raddr(p_raddr), .rdata(p_rdata));
+  generate if (DUAL_EXT_READ) begin : g_pts_dual
+    ram_tdp_1w2r #(.DW(48), .AW(PTS_AW), .DEPTH(MAX_POINTS), .RAM_STYLE(RAM_STYLE)) u_pts (
+      .clk(clk), .we_a(p_we), .addr_a(p_we ? p_waddr : ext_p_raddr2),
+      .wdata_a(p_wdata), .rdata_a(ext_p_rdata2),
+      .addr_b(p_raddr), .rdata_b(p_rdata));
+  end else begin : g_pts_single
+    ram_sdp #(.DW(48), .AW(PTS_AW), .DEPTH(MAX_POINTS), .RAM_STYLE(RAM_STYLE)) u_pts (
+      .clk(clk), .we(p_we), .waddr(p_waddr), .wdata(p_wdata), .raddr(p_raddr), .rdata(p_rdata));
+    assign ext_p_rdata2 = 48'd0;
+  end endgenerate
   assign ext_p_rdata = p_rdata;
 
   reg               sc_we; reg [CELL_AW-1:0] sc_waddr; reg [31:0] sc_wdata;
   reg [CELL_AW-1:0] sc_raddr; wire [31:0] sc_rdata;
-  ram_sdp #(.DW(32), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_sc (
-    .clk(clk), .we(sc_we), .waddr(sc_waddr), .wdata(sc_wdata), .raddr(sc_raddr), .rdata(sc_rdata));
+  generate if (DUAL_EXT_READ) begin : g_sc_dual
+    ram_tdp_1w2r #(.DW(32), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_sc (
+      .clk(clk), .we_a(sc_we), .addr_a(sc_we ? sc_waddr : ext_cell_raddr2),
+      .wdata_a(sc_wdata), .rdata_a(ext_sc_rdata2),
+      .addr_b(sc_raddr), .rdata_b(sc_rdata));
+  end else begin : g_sc_single
+    ram_sdp #(.DW(32), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_sc (
+      .clk(clk), .we(sc_we), .waddr(sc_waddr), .wdata(sc_wdata), .raddr(sc_raddr), .rdata(sc_rdata));
+    assign ext_sc_rdata2 = 32'd0;
+  end endgenerate
   assign ext_sc_rdata = sc_rdata;
 
   reg               box_we; reg [CELL_AW-1:0] box_waddr; reg [95:0] box_wdata;
-  ram_sdp #(.DW(96), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_box (
-    .clk(clk), .we(box_we), .waddr(box_waddr), .wdata(box_wdata), .raddr(ext_cell_raddr), .rdata(ext_box_rdata));
+  generate if (DUAL_EXT_READ) begin : g_box_dual
+    ram_tdp_1w2r #(.DW(96), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_box (
+      .clk(clk), .we_a(box_we), .addr_a(box_we ? box_waddr : ext_cell_raddr2),
+      .wdata_a(box_wdata), .rdata_a(ext_box_rdata2),
+      .addr_b(ext_cell_raddr), .rdata_b(ext_box_rdata));
+  end else begin : g_box_single
+    ram_sdp #(.DW(96), .AW(CELL_AW), .RAM_STYLE(RAM_STYLE)) u_box (
+      .clk(clk), .we(box_we), .waddr(box_waddr), .wdata(box_wdata), .raddr(ext_cell_raddr), .rdata(ext_box_rdata));
+    assign ext_box_rdata2 = 96'd0;
+  end endgenerate
 
   assign ext_cnt_rdata = {1'b0, cnt_rdata[14:0]};
 

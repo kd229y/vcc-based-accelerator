@@ -5,6 +5,7 @@ module ple_cse_top
 #(
     parameter int unsigned N_CU  = 2,
     parameter bit          SHARED_ENV = 1'b0,
+    parameter int unsigned SHARED_ENV_PORTS = 1,
     parameter int          N_BUF = 1,      // environment buffers (1 or 2); MODE.env_buf must be 0 when 1
     parameter int unsigned Q_DEPTH = 2     // CSE input FIFO depth (2 was faster than 8 on tb_core, records/20261125-cse-resource.md)
 ) (
@@ -43,7 +44,7 @@ module ple_cse_top
   logic                      r_valid, r_ready, k_valid, k_ready, k_all, cse_idle, cse_err;
   logic [1:0]                r_status;
 
-  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+  localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
   logic [MEM_PORTS-1:0]                rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
   logic [MEM_PORTS-1:0][15:0]          dir_data;
@@ -64,7 +65,7 @@ module ple_cse_top
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err);
 
-  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .N_BUF(N_BUF), .INPUT_FIFO_DEPTH(Q_DEPTH)) u_cse (
+  cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .SHARED_ENV_PORTS(SHARED_ENV_PORTS), .N_BUF(N_BUF), .INPUT_FIFO_DEPTH(Q_DEPTH)) u_cse (
       .clk, .rst_n,
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err,

@@ -1,5 +1,5 @@
-# OOC synthesis + place/route for the latest PLE, four shared-read CUs, and native VCC build engine.
-# Usage: vivado -mode batch -source scripts/ooc_impl_vcc_rr.tcl \
+# OOC synthesis + place/route for the latest PLE, four dual-read CUs, and native VCC build engine.
+# Usage: vivado -mode batch -source scripts/ooc_impl_vcc_dual.tcl \
 #          -tclargs <out_dir> <period_ns> <vcc_rtl_dir> [synth]
 set out        [file normalize [lindex $argv 0]]
 set period     [lindex $argv 1]
@@ -8,7 +8,7 @@ set only_synth [expr {[llength $argv] > 3 && [lindex $argv 3] eq "synth"}]
 set here       [file dirname [file normalize [info script]]]
 set rtl        [file normalize "$here/../rtl"]
 set top        ple_cse_vcc_build_top
-set tag        ${top}_rr_ncu4
+set tag        ${top}_dual_ncu4
 
 file mkdir $out
 set pk [list \
@@ -25,6 +25,7 @@ set cse [list \
   "$rtl/cse/cse_receiver.sv" \
   "$rtl/cse/cse_cu.sv" \
   "$rtl/cse/cse_mem_rr_arb.sv" \
+  "$rtl/cse/cse_mem_rr_arb2.sv" \
   "$rtl/cse/cse_top.sv" \
   "$rtl/vcc/cse_vcc_adapter.sv" \
   "$rtl/vcc/cse_vcc_system.sv" \

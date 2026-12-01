@@ -36,6 +36,13 @@ module tb_cse_vcc_build;
 
   cse_vcc_build_system dut (.*);
 
+  int port1_dir_reads = 0, port1_cell_reads = 0, port1_pt_reads = 0;
+  always @(posedge clk) if (rst_n) begin
+    if (|dut.u_cse.u_cse.g_shared_env.g_two_reads.u_dir_rr.rsp_owner[1]) port1_dir_reads++;
+    if (|dut.u_cse.u_cse.g_shared_env.g_two_reads.u_cell_rr.rsp_owner[1]) port1_cell_reads++;
+    if (|dut.u_cse.u_cse.g_shared_env.g_two_reads.u_pt_rr.rsp_owner[1]) port1_pt_reads++;
+  end
+
   task automatic run_query(input int i, inout int errors, inout int hits);
     status_e expected;
     int watchdog;
@@ -191,6 +198,10 @@ module tb_cse_vcc_build;
     if ((build_status != 0) && !cse_err) begin $display("failed build did not propagate cse_err"); errors++; end
     $display("TB_CSE_VCC_BUILD n=%0d kept=%0d cells=%0d queries=%0d skipped=%0d hits=%0d errors=%0d",
              n, env_kept, env_ncells, nq, skipped, hits, errors);
+    $display("TB_CSE_VCC_DUAL port1_dir=%0d port1_cell=%0d port1_pt=%0d",
+             port1_dir_reads, port1_cell_reads, port1_pt_reads);
+    if (n == 12000 && (port1_dir_reads == 0 || port1_cell_reads == 0 || port1_pt_reads == 0))
+      $fatal(1, "dual read port 1 was not exercised in dense scene");
     if (errors != 0) $fatal(1, "integrated VCC build/CSE test failed");
     $finish;
   end

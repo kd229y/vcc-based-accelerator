@@ -11,6 +11,7 @@ module cse_system
     parameter int unsigned CU_MAX_PTS_OUTSTANDING = 8,
     parameter int unsigned CU_NCTX = 4,
     parameter bit SHARED_ENV = 1'b0,
+    parameter int unsigned SHARED_ENV_PORTS = 1,
     parameter int unsigned N_BUF = 1
 ) (
     input  logic                      clk,
@@ -38,7 +39,7 @@ module cse_system
     output logic                      cse_err
 );
 
-  localparam int MEM_PORTS = SHARED_ENV ? 1 : N_CU;
+  localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
   logic [MEM_PORTS-1:0]                    rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]        dir_addr;
   logic [MEM_PORTS-1:0][15:0]              dir_data;
@@ -54,7 +55,7 @@ module cse_system
 
   cse_top #(
       .N_CU(N_CU),
-      .SHARED_ENV(SHARED_ENV),
+      .SHARED_ENV(SHARED_ENV), .SHARED_ENV_PORTS(SHARED_ENV_PORTS),
       .INPUT_FIFO_DEPTH(INPUT_FIFO_DEPTH),
       .RESPONSE_FIFO_DEPTH(RESPONSE_FIFO_DEPTH),
       .KILL_ENABLE(KILL_ENABLE),

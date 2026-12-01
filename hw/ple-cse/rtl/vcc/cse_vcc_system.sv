@@ -1,4 +1,4 @@
-// Four CSE CUs share the VCC build engine's single native read port per table.
+// Four CSE CUs share the VCC build engine's two native read ports per table.
 // The build engine owns those ports while build_busy.
 module cse_vcc_system
   import ple_cse_pkg::*;
@@ -34,23 +34,23 @@ module cse_vcc_system
     input  logic [VCC_PT_AW:0]        env_kept,
     input  logic [47:0]               env_glo,
     input  logic [47:0]               env_ghi,
-    output logic [VCC_CID_AW-1:0]     env_cid_addr,
-    input  logic [15:0]               env_cid_data,
-    output logic [VCC_CELL_AW-1:0]    env_cell_addr,
-    input  logic [31:0]               env_sc_data,
-    input  logic [95:0]               env_box_data,
-    output logic [VCC_PT_AW-1:0]      env_pt_addr,
-    input  logic [47:0]               env_pt_data
+    output logic [1:0][VCC_CID_AW-1:0] env_cid_addr,
+    input  logic [1:0][15:0]         env_cid_data,
+    output logic [1:0][VCC_CELL_AW-1:0] env_cell_addr,
+    input  logic [1:0][31:0]         env_sc_data,
+    input  logic [1:0][95:0]         env_box_data,
+    output logic [1:0][VCC_PT_AW-1:0] env_pt_addr,
+    input  logic [1:0][47:0]         env_pt_data
 );
 
   logic top_q_ready, top_cse_idle;
-  logic [0:0]                       rd_buf;
-  logic [0:0][DIR_AW-1:0]          dir_addr;
-  logic [0:0][15:0]                dir_data;
-  logic [0:0][SLOT_W-1:0]          cell_addr;
-  logic [0:0][127:0]               cell_data;
-  logic [0:0][PT_AW-1:0]           pt_addr;
-  logic [0:0][PT_DATA_W-1:0]       pt_data;
+  logic [1:0]                       rd_buf;
+  logic [1:0][DIR_AW-1:0]          dir_addr;
+  logic [1:0][15:0]                dir_data;
+  logic [1:0][SLOT_W-1:0]          cell_addr;
+  logic [1:0][127:0]               cell_data;
+  logic [1:0][PT_AW-1:0]           pt_addr;
+  logic [1:0][PT_DATA_W-1:0]       pt_data;
   logic [1:0]                       hdr_valid, hdr_err;
   logic [1:0][PT_AW-1:0]           hdr_n_pts;
   logic [1:0][2:0][PT_W-1:0]       hdr_glo, hdr_ghi;
@@ -59,9 +59,9 @@ module cse_vcc_system
   assign cse_idle = top_cse_idle;
 
   cse_vcc_adapter u_adapter (
-      .cse_dir_addr(dir_addr[0]), .cse_dir_data(dir_data[0]),
-      .cse_cell_addr(cell_addr[0]), .cse_cell_data(cell_data[0]),
-      .cse_pt_addr(pt_addr[0]), .cse_pt_data(pt_data[0]),
+      .cse_dir_addr(dir_addr), .cse_dir_data(dir_data),
+      .cse_cell_addr(cell_addr), .cse_cell_data(cell_data),
+      .cse_pt_addr(pt_addr), .cse_pt_data(pt_data),
       .vcc_cid_addr(env_cid_addr), .vcc_cid_data(env_cid_data),
       .vcc_cell_addr(env_cell_addr), .vcc_sc_data(env_sc_data), .vcc_box_data(env_box_data),
       .vcc_pt_addr(env_pt_addr), .vcc_pt_data(env_pt_data)
@@ -84,7 +84,7 @@ module cse_vcc_system
     hdr_ghi[0][2] = env_ghi[47:32];
   end
 
-  cse_top #(.N_CU(4), .N_BUF(1), .SHARED_ENV(1'b1), .INPUT_FIFO_DEPTH(2)) u_cse (
+  cse_top #(.N_CU(4), .N_BUF(1), .SHARED_ENV(1'b1), .SHARED_ENV_PORTS(2), .INPUT_FIFO_DEPTH(2)) u_cse (
       .clk, .rst_n,
       .q_valid(q_valid && !build_busy), .q_ready(top_q_ready),
       .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
@@ -102,5 +102,5 @@ module cse_vcc_system
 `endif
 
   logic unused;
-  assign unused = rd_buf[0];
+  assign unused = ^rd_buf;
 endmodule

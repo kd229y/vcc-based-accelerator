@@ -51,8 +51,11 @@ module tb_build_query;
     .busy(busy), .env_valid(env_valid), .done_pulse(done_pulse), .status(status), .cell_overflow(cell_overflow),
     .kept(kept), .ncells(ncells), .culled(culled), .probes(probes), .cycles(bcycles), .glo(glo), .ghi(ghi),
     .ext_p_raddr(use_q ? q_p_raddr : tb_p_raddr), .ext_p_rdata(p_rdata),
+    .ext_p_raddr2({PTS_AW{1'b0}}), .ext_p_rdata2(),
     .ext_cnt_raddr(tb_cnt_raddr), .ext_cnt_rdata(cnt_rdata),
+    .ext_cid_raddr2(15'd0), .ext_cid_rdata2(),
     .ext_cid_raddr(use_q ? q_cid_raddr : tb_cid_raddr), .ext_cid_rdata(cid_rdata),
+    .ext_cell_raddr2({CELL_AW{1'b0}}), .ext_sc_rdata2(), .ext_box_rdata2(),
     .ext_cell_raddr(use_q ? q_cell_raddr : tb_cell_raddr), .ext_sc_rdata(sc_rdata), .ext_box_rdata(box_rdata));
 
   reg         qstart = 0;

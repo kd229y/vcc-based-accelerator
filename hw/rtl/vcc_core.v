@@ -85,8 +85,11 @@ module vcc_core #(
     .busy(b_busy), .env_valid(env_valid), .done_pulse(b_done), .status(b_status), .cell_overflow(cell_overflow),
     .kept(kept), .ncells(ncells), .culled(culled), .probes(probes), .cycles(b_cycles), .glo(glo), .ghi(ghi),
     .ext_p_raddr(q_busy ? q_p_raddr : h_p_raddr), .ext_p_rdata(p_rdata),
+    .ext_p_raddr2({PTS_AW{1'b0}}), .ext_p_rdata2(),
     .ext_cnt_raddr(h_cnt_raddr), .ext_cnt_rdata(cnt_rdata),
+    .ext_cid_raddr2(15'd0), .ext_cid_rdata2(),
     .ext_cid_raddr(q_busy ? q_cid_raddr : h_cid_raddr), .ext_cid_rdata(cid_rdata),
+    .ext_cell_raddr2({CELL_AW{1'b0}}), .ext_sc_rdata2(), .ext_box_rdata2(),
     .ext_cell_raddr(q_busy ? q_cell_raddr : h_cell_raddr), .ext_sc_rdata(sc_rdata), .ext_box_rdata(box_rdata));
 
   // ---------------- planner ----------------
