@@ -1,5 +1,7 @@
 // vcc_v0_uart_top through the UART byte protocol (fast baud): build-engine registers + point stream,
-// and the PLE AXI-Lite path (reset values, write/read-back). Compile with -DSIM_NO_MMCM.
+// and the PLE AXI-Lite path (reset values, write/read-back), and the buffer interlock: a build request for the
+// buffer the PLE is planning on waits, a PLE start on the buffer being built is rejected, and (monitor, whole
+// run) the build engine never writes the buffer of a running plan. Compile with -DSIM_NO_MMCM.
 module tb_v0_uart;
   localparam int CPB = 8;
   logic clk = 0; always #5 clk = ~clk;
@@ -34,8 +36,22 @@ module tb_v0_uart;
     else $display("  ok %s = %0h", what, got);
   endtask
 
+  // safety monitor: no environment write into the buffer of an active planning run
+  int bad_wr = 0, saw_pending = 0;
+  always @(posedge clk) begin
+    if (dut.be_wr_en && dut.plan_active && dut.be_wr_buf == dut.plan_buf) bad_wr++;
+    if (dut.be_req && dut.plan_active && dut.plan_buf == dut.req_buf) saw_pending = 1;
+  end
+
+  task automatic stream_build(input int n);
+    logic [7:0] k;
+    sendb("P"); send32(24'h01003C); send32(3 * n);
+    for (int i = 0; i < 3 * n; i++) send32(win[i]);
+    recvb(k); if (k != "K") begin $display("ERROR no K after P"); errs++; end
+  endtask
+
   initial begin
-    logic [31:0] v; logic [7:0] k; int n;
+    logic [31:0] v; logic [7:0] k; int n, fd, sg[14];
     $readmemh("hw/vectors_v0/edge/meta.hex", meta);
     n = meta[0];
     $readmemh("hw/vectors_v0/edge/points_in.hex", win, 0, 3 * n - 1);
@@ -49,9 +65,7 @@ module tb_v0_uart;
     wr(24'h000074, 32'hDEADBEEF); rd(24'h000074, v); check("PLE SMP_SHIFT[5]", v, 32'hDEADBEEF);
     // build engine over UART
     wr(24'h010008, n); wr(24'h01000C, 1); wr(24'h010000, 1);
-    sendb("P"); send32(24'h01003C); send32(3 * n);
-    for (int i = 0; i < 3 * n; i++) send32(win[i]);
-    recvb(k); if (k != "K") begin $display("ERROR no K after P"); errs++; end
+    stream_build(n);
     do rd(24'h010004, v); while (v[0]);
     check("build status", v[7:4], 0);
     rd(24'h010010, v); check("kept", v, meta[2]);
@@ -59,6 +73,36 @@ module tb_v0_uart;
     // environment really landed in buffer 1 of the CSE memory (header word 1 = n_pts)
     check("env buf1 n_pts", dut.u_pc.u_env.g_buf[1].hdr[1], meta[2]);
     check("env buf1 valid", dut.u_pc.u_env.g_buf[1].hdr[0], 1);
+    // ---- interlock: plan on buffer 1 (start/goal of problem 614, long run), then rebuild buffer 1 ----
+    fd = $fopen("hw/vectors_v0/p614/plan_seed0.txt", "r");
+    for (int i = 0; i < 14; i++) void'($fscanf(fd, "%d", sg[i]));
+    $fclose(fd);
+    for (int i = 0; i < 4; i++) begin
+      wr(24'h000040 + 4 * i, i < 3 ? {sg[2*i+1][15:0], sg[2*i][15:0]} : {16'd0, sg[6][15:0]});
+      wr(24'h000050 + 4 * i, i < 3 ? {sg[7+2*i+1][15:0], sg[7+2*i][15:0]} : {16'd0, sg[13][15:0]});
+    end
+    wr(24'h000028, 32'd3000);
+    wr(24'h000010, 32'hD);                       // MODE: dd + balance, env_buf = 1
+    wr(24'h000000, 32'h5);                       // PLE start on buffer 1
+    wr(24'h01000C, 1); wr(24'h010000, 1);        // build request for buffer 1 while planning on it
+    rd(24'h000004, v);
+    if (!v[0]) $display("  (plan already finished, pending path not exercised)");
+    else begin
+      rd(24'h010004, v); check("build pending while PLE plans on its buffer", v[2:0], 3'b101);
+      wr(24'h000000, 32'h5);                     // PLE start on the buffer owned by the build: rejected
+      rd(24'h010004, v); check("PLE start rejected flag", v[1], 1);
+    end
+    stream_build(n);                             // blocks until the plan ends and the build runs
+    do rd(24'h010004, v); while (v[0]);
+    check("rebuild status", v[7:4], 0);
+    rd(24'h010010, v); check("rebuild kept", v, meta[2]);
+    check("rebuild env buf1 n_pts", dut.u_pc.u_env.g_buf[1].hdr[1], meta[2]);
+    check("build waited for the plan at least once", saw_pending, 1);
+    wr(24'h000008, 32'h1);
+    wr(24'h000000, 32'h5);                       // now accepted
+    rd(24'h010004, v); check("reject flag cleared by an accepted start", v[1], 0);
+    do rd(24'h000004, v); while (!v[1]);
+    check("no environment write into the buffer of an active plan", bad_wr, 0);
     $display("TB_V0_UART %s (%0d errors)", errs == 0 ? "PASS" : "FAIL", errs);
     $finish;
   end

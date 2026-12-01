@@ -1,4 +1,4 @@
-// Golden vectors for the format-v0 build engine, from PLE-CSE's own reference (fx_env_build).
+// Golden vectors for the format-v0 build engine: our radial cull (vcc_ref.c) + PLE-CSE's fx_env_build.
 //   gen_env_v0 prob <problem_index> <out_dir>      raw cloud = pc_sample(problems[i])  (PLE-CSE pipeline)
 //   gen_env_v0 file <points_f32.bin> <out_dir>     raw cloud = Nx3 binary32 file (finite values only)
 // Writes: points_in.hex (x,y,z binary32 words per point, input order), meta.hex
@@ -12,6 +12,7 @@
 #include "fx.h"
 #include "fx_pose.h"
 #include "fx_env.h"
+#include "vcc_ref.h"
 
 void fatal(const char *msg)
 {
@@ -45,7 +46,11 @@ int main(int argc, char **argv)
         raw.x = malloc(4 * (n ? n : 1)); raw.y = malloc(4 * (n ? n : 1)); raw.z = malloc(4 * (n ? n : 1));
         for (uint32_t i = 0; i < n; ++i) { raw.x[i] = buf[3 * i]; raw.y[i] = buf[3 * i + 1]; raw.z[i] = buf[3 * i + 2]; }
     }
-    fx_env_build(raw.x, raw.y, raw.z, raw.n, fx_w_min, &e);
+    points_t kept = raw;                    // raw cloud is streamed to the RTL; the reference sees the culled copy
+    kept.x = malloc(4 * (raw.n ? raw.n : 1)); kept.y = malloc(4 * (raw.n ? raw.n : 1)); kept.z = malloc(4 * (raw.n ? raw.n : 1));
+    memcpy(kept.x, raw.x, 4 * raw.n); memcpy(kept.y, raw.y, 4 * raw.n); memcpy(kept.z, raw.z, 4 * raw.n);
+    kept.n = vcc_cull_radial(kept.x, kept.y, kept.z, raw.n);
+    fx_env_build(kept.x, kept.y, kept.z, kept.n, fx_w_min, &e);
     char path[1024];
     snprintf(path, sizeof path, "%s/points_in.hex", argv[3]);
     FILE *f = fopen(path, "w");
@@ -58,7 +63,10 @@ int main(int argc, char **argv)
     fclose(f);
     snprintf(path, sizeof path, "%s/meta.hex", argv[3]);
     f = fopen(path, "w");
-    fprintf(f, "%08x\n%08x\n%08x\n%08x\n", raw.n, (e.err ? 2u : 0u) | (e.valid ? 1u : 0u), e.n_pts, e.n_cells);
+    int cap  = e.valid && vcc_over_capacity(kept.x, kept.y, kept.z, kept.n, e.n_pts, e.n_cells, 2);
+    int cap4 = e.valid && vcc_over_capacity(kept.x, kept.y, kept.z, kept.n, e.n_pts, e.n_cells, 4);
+    fprintf(f, "%08x\n%08x\n%08x\n%08x\n%08x\n", raw.n, (e.err || cap ? 2u : 0u) | (e.valid && !cap ? 1u : 0u),
+            cap ? 0u : e.n_pts, cap ? 0u : e.n_cells, (unsigned)cap4);   // word 4: over capacity with 4 banks
     fclose(f);
     if (fx_env_dump(&e, argv[3], "env")) fatal("dump");
     printf("ENVV0,%s,%s,raw=%u,valid=%d,err=%d,n_pts=%u,n_cells=%u\n", argv[1], argv[2], raw.n, e.valid, e.err, e.n_pts, e.n_cells);

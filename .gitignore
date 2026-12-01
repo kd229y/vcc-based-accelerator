@@ -39,3 +39,8 @@ SoC_軟體驗證資料包/manifest.json
 hw/vectors_v0/
 hw/golden_v0/gen_env_v0
 hw/golden_v0/gen_plan_v0
+
+# ---- local test outputs ----
+hw/golden_v0/gen_all_v0
+hw/host/*.log
+hw/zip_eval/*.log
