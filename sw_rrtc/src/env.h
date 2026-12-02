@@ -37,6 +37,7 @@ uint32_t arena_mark(void);
 void arena_release(uint32_t mark);
 
 // Raw cloud: VCC_SAMPLES surface points per primitive (VAMP's sampler, own PRNG)
+extern uint32_t pc_samples;                // points per primitive, default VCC_SAMPLES
 void pc_sample(const problem_t *p, points_t *out);
 // CenterVox: keep the point nearest each L_FILTER voxel centre, drop points outside the workspace
 void centervox(const points_t *raw, points_t *out);

@@ -6,6 +6,8 @@
 //   +iters=<max> (3000)  +flat=1  +overlap=1 (build problem n+1 while planning n, alternating buffers)
 //   +rate=<points per 100 cycles> (default 200: two points per beat, the engine's limit; <= 100: one point per beat)
 //   +interlock=0 skips the directed interlock test   +capacity=0 skips the capacity / INVALID builds
+//   +noplan=1 builds only (rate sweeps)   +samples=<n> points per primitive (default 10000; point-count sweep)
+//   +DEFINE MEMPROBE: per-memory access counters (tb/sys_mem_probe.sv), +trace=<prefix> dumps access traces
 // The default list ends with problem 535 (9672 kept points: PTS bank 1) so that it is built into buffer 1.
 // One SYS line per problem; last line TB_SYS ... errors=<n>.
 `timescale 1ns/1ps
@@ -21,10 +23,11 @@ module tb_sys_v2;
   import "DPI-C" function int fx_ref_prob_valid(input int i);
   import "DPI-C" function void fx_ref_raw_put(input int i, input int xb, input int yb, input int zb);
   import "DPI-C" function int fx_ref_env_custom(input int n);
+  import "DPI-C" function void fx_ref_set_samples(input int n);
   import "DPI-C" function int fx_ref_solve(input int i, input int seed, input int max_iter, input int range_h, output int stats[8],
                                            output shortint sg[14], output int shift[7], output shortint path[448]);
 
-  localparam int N_PT = 10240, N_CELL = 1024, MAXRAW = 400000;
+  localparam int N_PT = 10240, N_CELL = 1024, MAXRAW = 1100000;
   localparam int RANGE = 1 << 24;
 
   logic clk = 1'b0, rst_n = 1'b0;
@@ -52,6 +55,9 @@ module tb_sys_v2;
   logic [191:0] pt2_data = '0;
 
   ple_cse_build_top #(.N_PT(N_PT), .N_CELL(N_CELL)) dut (.*);
+`ifdef MEMPROBE
+  sys_mem_probe probe (.clk);
+`endif
 
   int errs = 0;
   task automatic check(input string what, input longint rtl, input longint gold);
@@ -377,6 +383,8 @@ module tb_sys_v2;
     int plist[15] = '{1, 40, 100, 160, 210, 260, 320, 380, 410, 470, 530, 600, 650, 690, 535};
     int probs[$];
     int pfirst, plast, pstep = 1, seed = 0, overlap = 0, interlock = 1, capacity = 1, runs = 0, solved = 0;
+    int noplan = 0, samples = 10000;
+    longint unsigned t_prev;
     longint unsigned t0, t_all0, tb_req, t_done;
     gold_t g, gn;
     void'($value$plusargs("seed=%d", seed));
@@ -386,6 +394,8 @@ module tb_sys_v2;
     void'($value$plusargs("rate=%d", rate));
     void'($value$plusargs("interlock=%d", interlock));
     void'($value$plusargs("capacity=%d", capacity));
+    void'($value$plusargs("noplan=%d", noplan));
+    if ($value$plusargs("samples=%d", samples)) fx_ref_set_samples(samples);
     void'($value$plusargs("pstep=%d", pstep));
     if ($value$plusargs("pfirst=%d", pfirst) && $value$plusargs("plast=%d", plast)) begin
       for (int p = pfirst; p <= plast; p += pstep) if (fx_ref_prob_valid(p) != 0) probs.push_back(p);
@@ -401,12 +411,20 @@ module tb_sys_v2;
         int pc;
         b = 1'(n);
         gold_load(probs[n], seed, iters, flat, g);
+`ifdef MEMPROBE
+        probe.scene_begin(g.prob);
+`endif
         t0 = cyc;
         build(g, b, tb_req);
         wait_build($sformatf("p%0d", g.prob));
         check_env(g, b);
-        if (g.env_status != 0) begin
-          $display("SYS prob=%0d buf=%0d raw=%0d build_status=%0d (no plan)", g.prob, b, g.nraw, build_status);
+        if (g.env_status != 0 || noplan != 0) begin
+          $display("SYS prob=%0d seed=%0d buf=%0d raw=%0d kept=%0d cells=%0d build=%0d clear=%0d filter=%0d prefix=%0d scatter=%0d tail=%0d build_status=%0d rate=%0d samples=%0d (no plan) errors=%0d",
+                   g.prob, seed, b, g.nraw, build_kept, build_ncells, build_cycles, build_cyc_clear, build_cyc_filter,
+                   build_cyc_prefix, build_cyc_scatter, build_cyc_tail, build_status, rate, samples, errs);
+`ifdef MEMPROBE
+          probe.scene_end(g.prob);
+`endif
           continue;
         end
         program_plan(g, b);
@@ -414,9 +432,14 @@ module tb_sys_v2;
         t_done = cyc;
         check_plan(g, pc);
         runs++; solved += int'(g.st[0] == 0);
+`ifdef MEMPROBE
+        probe.scene_end(g.prob);
+`endif
         $display("SYS prob=%0d seed=%0d buf=%0d raw=%0d kept=%0d cells=%0d build=%0d clear=%0d filter=%0d prefix=%0d scatter=%0d tail=%0d plan=%0d status=%0d iterations=%0d scene=%0d errors=%0d",
                  g.prob, seed, b, g.nraw, build_kept, build_ncells, build_cycles, build_cyc_clear, build_cyc_filter,
                  build_cyc_prefix, build_cyc_scatter, build_cyc_tail, pc, g.st[0], g.st[1], t_done - t0, errs);
+        $display("SYS2 prob=%0d seed=%0d rate=%0d nodes=%0d edges=%0d dd=%0d nn=%0d path=%0d", g.prob, seed, rate,
+                 g.st[2] + g.st[3], g.st[5], g.st[4], g.st[6], g.st[7]);
       end
     end else begin
       // overlap: plan n on buffer n%2 while building n+1 into the other buffer
@@ -428,21 +451,27 @@ module tb_sys_v2;
       build(g, 1'b0, tb_req);
       wait_build("first");
       check_env(g, 1'b0);
+      t_prev = cyc;
       foreach (probs[n]) begin
         bit b;
+        int bc;
         b = 1'(n);
+        bc = 0;
         program_plan(gl[n], b);
         if (n + 1 < probs.size()) begin
           gold_load(probs[n + 1], seed, iters, flat, gn);
           build(gn, !b, tb_req);
           wait_build($sformatf("p%0d", gn.prob));
           check_env(gn, !b);
+          bc = int'(build_cycles);
         end
         wait_plan($sformatf("p%0d", gl[n].prob));
+        t_done = cyc;
         check_plan(gl[n], pc);
         runs++; solved += int'(gl[n].st[0] == 0);
-        $display("SYS overlap prob=%0d buf=%0d plan=%0d status=%0d iterations=%0d errors=%0d", gl[n].prob, b, pc,
-                 gl[n].st[0], gl[n].st[1], errs);
+        $display("SYS overlap prob=%0d buf=%0d plan=%0d status=%0d iterations=%0d next_build=%0d interval=%0d rate=%0d errors=%0d",
+                 gl[n].prob, b, pc, gl[n].st[0], gl[n].st[1], bc, t_done - t_prev, rate, errs);
+        t_prev = t_done;
       end
     end
     $display("SYS total_cycles=%0d problems=%0d rate=%0d overlap=%0d", cyc - t_all0, probs.size(), rate, overlap);

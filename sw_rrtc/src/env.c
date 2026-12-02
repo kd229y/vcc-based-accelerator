@@ -43,6 +43,8 @@ static int pick(const float *cum, int n, float u)
     return n - 1;
 }
 
+uint32_t pc_samples = VCC_SAMPLES;          // points per primitive (VCC_SAMPLES; a test may raise it)
+
 static void place(const prim_t *pr, float lx, float ly, float lz, points_t *o)
 {
     const float *R = pr->rot;
@@ -58,7 +60,7 @@ static void sample_box(const prim_t *pr, points_t *o)
     float a[6] = {d[1] * d[2], d[1] * d[2], d[0] * d[2], d[0] * d[2], d[0] * d[1], d[0] * d[1]};
     float sum = a[0] + a[1] + a[2] + a[3] + a[4] + a[5], cum[6], c = 0.0f;
     for (int i = 0; i < 6; ++i) { c += a[i] / sum; cum[i] = c; }
-    for (int k = 0; k < VCC_SAMPLES; ++k) {
+    for (int k = 0; k < (int)pc_samples; ++k) {
         float p[3];
         for (int j = 0; j < 3; ++j) p[j] = urange(-1.0f, 1.0f) * d[j] * 0.5f;
         int side = pick(cum, 6, urand());
@@ -73,7 +75,7 @@ static void sample_cylinder(const prim_t *pr, points_t *o)
     float r = pr->dim[0], h = pr->dim[1];
     float cap = pi * r * r, side = h * 2.0f * pi * r, area = 2.0f * cap + side;
     float cum[3] = {cap / area, cap / area + side / area, 1.0f};
-    for (int k = 0; k < VCC_SAMPLES; ++k) {
+    for (int k = 0; k < (int)pc_samples; ++k) {
         float ang = urange(-pi, pi);
         float cx = vamp_cosf(ang), cy = vamp_sinf(ang), z;
         int s = pick(cum, 3, urand());
@@ -91,7 +93,7 @@ static void sample_cylinder(const prim_t *pr, points_t *o)
 
 void pc_sample(const problem_t *p, points_t *out)
 {
-    uint32_t n = (uint32_t)p->n_prims * VCC_SAMPLES;
+    uint32_t n = (uint32_t)p->n_prims * pc_samples;
     out->x = arena_alloc(n * 4); out->y = arena_alloc(n * 4); out->z = arena_alloc(n * 4);
     out->n = 0;
     pcg_state = 0x853c49e6748fea9bULL ^ ((uint64_t)p->scene << 32) ^ p->index;

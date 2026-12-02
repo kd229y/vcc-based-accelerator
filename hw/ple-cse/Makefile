@@ -32,7 +32,7 @@ FXLIB_SRC := $(FXDIR)/fx_ref.c $(FXDIR)/fx_env.c $(FXDIR)/fx_ref_stub.c $(SRCDIR
 DPI     := -LDFLAGS $(FXLIB) -LDFLAGS -lm
 TBFLAGS := --binary --timing --assert -Wno-fatal -Irtl/common
 
-.PHONY: test-sys-v2 test-sys-v2-mutants print-sys-v2-rtl test-cse-mem-rr2 test-cse-dual test-ple-cse-dual test-cse-vcc-build-dual lint-vcc-dual test-cse-mem-rr test-cse-rr test-ple-cse-rr test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
+.PHONY: sys-v2-mem test-sys-v2 test-sys-v2-mutants print-sys-v2-rtl test-cse-mem-rr2 test-cse-dual test-ple-cse-dual test-cse-vcc-build-dual lint-vcc-dual test-cse-mem-rr test-cse-rr test-ple-cse-rr test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
 
 # every RTL file must lint clean
 lint:
@@ -446,6 +446,13 @@ SYS_V2_RTL := $(PKG) $(CORE_RTL) rtl/ple/ple_top.sv $(CSE_RTL) $(BUILD_V0_RTL) r
 $(BUILD)/tb_sys_v2/Vtb_sys_v2: $(SYS_V2_RTL) tb/tb_sys_v2.sv $(FXLIB)
 	@mkdir -p $(dir $@)
 	$(VERI) $(TBFLAGS) -Wno-TIMESCALEMOD -Mdir $(dir $@) --top-module tb_sys_v2 $(SYS_V2_RTL) tb/tb_sys_v2.sv $(DPI) -o Vtb_sys_v2 >/dev/null
+
+# tb_sys_v2 with the per-memory access counters (tb/sys_mem_probe.sv; docs/PLAN_SCENE_RT_MEMORY.md M2)
+$(BUILD)/tb_sys_v2_mem/Vtb_sys_v2: $(SYS_V2_RTL) tb/tb_sys_v2.sv tb/sys_mem_probe.sv $(FXLIB)
+	@mkdir -p $(dir $@)
+	$(VERI) $(TBFLAGS) -Wno-TIMESCALEMOD +define+MEMPROBE -Mdir $(dir $@) --top-module tb_sys_v2 $(SYS_V2_RTL) tb/sys_mem_probe.sv tb/tb_sys_v2.sv $(DPI) -o Vtb_sys_v2 >/dev/null
+
+sys-v2-mem: $(BUILD)/tb_sys_v2_mem/Vtb_sys_v2 ## PLE: tb_sys_v2 with per-memory access counters (M2)
 
 print-sys-v2-rtl: ## file list of tb_sys_v2 (tb/sys_v2_mutants.py)
 	@echo $(SYS_V2_RTL)

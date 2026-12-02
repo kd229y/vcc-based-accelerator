@@ -133,6 +133,8 @@ int fx_ref_env_load(int i, int flat)
     fx_env_build(raw.x, raw.y, raw.z, raw.n, ENV_BANKS, &ref_env);
     return ref_env.valid ? (int)ref_env.n_pts : -1;
 }
+// points per primitive of the next fx_ref_env_load (default VCC_SAMPLES = 10000)
+void fx_ref_set_samples(int n) { pc_samples = (uint32_t)(n > 0 ? n : VCC_SAMPLES); }
 // raw cloud of the loaded problem, the build engine's input: point count, binary32 bits of axis k of point i
 int fx_ref_raw_n(void) { return (int)ref_raw.n; }
 int fx_ref_raw_word(int i, int k)
