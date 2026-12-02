@@ -26,6 +26,8 @@ module tb_top;
   logic [RQ_W-1:0] q_r;
   logic [1:0] r_status;
 
+  logic start_inhibit = 1'b0;                        // build interlock: not used here
+  logic start_dropped, start_taken, ple_busy, ple_env_buf;
   ple_top u_top (.*);
   cse_bfm u_cse (.*);
   ple_cse_if_checker u_chk (.*);

@@ -57,7 +57,7 @@ module tb_cse_cu_ctx #(
   always_ff @(posedge clk) begin
     mem_dir_data  <= (mem_dir_addr == DIR_AW'(1)) ? 16'h8000 : 16'h0000;
     mem_cell_data <= the_cell;
-    mem_pt_data   <= {16'(PZ), 16'(PY), 16'(PX)};
+    mem_pt_data   <= {11'(PZ), 11'(PY), 11'(PX - 2048)};   // 11-bit offsets in voxel (1, 0, 0)
   end
 
   int z_st = -1;                                       // Z's response, captured whenever it comes

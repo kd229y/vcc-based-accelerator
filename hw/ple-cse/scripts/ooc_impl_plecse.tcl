@@ -1,4 +1,5 @@
-# Out-of-context synthesis + place + route of PLE + CSE (ple_cse_top) or of the CSE alone (cse_system).
+# Out-of-context synthesis + place + route of PLE + CSE (ple_cse_top), of PLE + CSE + build engine
+# (ple_cse_build_top) or of the CSE alone (cse_system).
 # Same flow as ooc_impl.tcl (non-project, no bitstream, never touches the SoC repo or hw/vivado).
 # If place/route fails (e.g. the environment memory does not fit), the synthesis reports are still written.
 #   vivado -mode batch -source scripts/ooc_impl_plecse.tcl -tclargs <out_dir> <top> <period_ns> <n_cu> [synth]
@@ -14,6 +15,12 @@ set pk  [list "$rtl/common/ple_cse_pkg.sv" "$rtl/ple/ple_pkg.sv" "$rtl/ple/ple_r
 set ple [lsearch -all -inline -not -glob [lsort [glob "$rtl/ple/*.sv"]] *_pkg.sv]
 set cse [lsearch -all -inline -not -glob [lsort [glob "$rtl/cse/*.sv"]] *_pkg.sv]
 read_verilog -sv [concat $pk $ple $cse "$rtl/ple_cse_top.sv"]
+if {$top eq "ple_cse_build_top"} {
+  # build_engine_v0 and its RAMs (hw/rtl, kd229y; used unchanged)
+  set hwrtl [file normalize "$here/../../rtl"]
+  read_verilog [list "$hwrtl/build_engine_v0.v" "$hwrtl/filter_bank_v0.v" "$hwrtl/stage_a_v0.v" "$hwrtl/ram_sdp.v" "$hwrtl/ram_sdp_split.v"]
+  read_verilog -sv "$rtl/ple_cse_build_top.sv"
+}
 set tag "${top}_ncu${ncu}"
 synth_design -top $top -part xc7a100tcsg324-1 -mode out_of_context -flatten_hierarchy [expr {[info exists ::env(FLATTEN)] ? $::env(FLATTEN) : "rebuilt"}] -generic N_CU=$ncu
 create_clock -name clk -period $period [get_ports clk]

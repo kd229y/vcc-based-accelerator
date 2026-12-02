@@ -28,7 +28,7 @@ int main(int argc, char **argv)
         arena_init(mem, 1u << 28);
         points_t raw;
         pc_sample(&problems[i], &raw);
-        fx_env_build(raw.x, raw.y, raw.z, raw.n, ENV_HASH_CAP, &env);
+        fx_env_build(raw.x, raw.y, raw.z, raw.n, ENV_BANKS, &env);
         if (!env.valid) { printf("ENVERR,%d\n", i); continue; }
         problems_n++;
         if (env.n_pts < pts_min) pts_min = env.n_pts;

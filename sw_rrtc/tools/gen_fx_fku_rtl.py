@@ -19,7 +19,7 @@ import sys
 
 N_SPH = 70
 WS_FRAC = 14
-W_MIN = -32768  # as fx_pose.c fx_pose_init (-2 m, the preprocessing origin)
+W_MIN = -19497  # as fx_pose.c fx_pose_init: floor(-1.19 m * 2^14), the Panda reach
 LAT = 3                            # issue -> result usable by an issue LAT cycles later (argv[5] overrides: mutant only)
 SC_LAT = 3                         # sin/cos of joint j usable from cycle j + SC_LAT (argv[6] overrides: mutant only)
 

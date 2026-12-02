@@ -27,8 +27,8 @@
 
 ## I2：環境格式 v0
 
-- **網格**（2026-11-13 起，對齊前處理）：座標 u16 = 世界 Q14 + 32768、LSB = 2⁻¹⁴ m、原點 w_min = −32768 LSB（−2 m）；細格 `q >> 9`（3.125 cm）；查詢格 `q >> 11`（12.5 cm），每軸 G = 32。
-- **內容**：HDR（valid、err、點數、格數、全域 AABB）；DIR 32768 項 × 16 bit（索引 `(z·32 + y)·32 + x`，即 `{z, y, x}` 各 5 bit）（`dir_t`：`{occ, rsvd[2:0], slot[11:0]}`）；CELL 每個非空格 128 bit（`cell_t`：base、count[9:0]、lo/hi 各 3 × 11 bit 相對於格子原點）；PTS 為 x、y、z 三個 u16 陣列。
+- **網格**（2026-12-02 起，改回 v1，和建構引擎 `build_engine_v0` 相同；2026-11-13 到 12-02 曾是 −2 m、32 格）：座標 u16 = floor(世界 × 2¹⁴) + 19497、LSB = 2⁻¹⁴ m、原點 w_min = −19497 LSB（−1.19 m，Panda 可達範圍）；細格 `q >> 9`（3.125 cm）；查詢格 `q >> 11`（12.5 cm），每軸 G = 20。
+- **內容**：HDR（valid、err、點數、格數、全域 AABB）；DIR 8000 項 × 16 bit（索引 `(z·20 + y)·20 + x`）（`dir_t`：`{occ, rsvd[2:0], slot[11:0]}`）；CELL 每個非空格 128 bit（`cell_t`：base、count[9:0]、lo/hi 各 3 × 11 bit 相對於格子原點）；PTS 每點是相對於所在查詢格原點的 11 bit 偏移 `{z, y, x}`（33 bit，無損；CSE 讀出後補回格原點）。CELL 的 AABB 由建構引擎往外取整到 8 的倍數（`lo & ~7`、`hi | 7`），只會變大，查詢答案不變。
 - **建構引擎必須保證**（CSE 正確性依賴）：B1–B5，見設計文件第 5 節。最重要的是不可默默丟點，以及 AABB 必須包含格內所有點。
 - **驗證**：`tools/check_cse_trace.py` 從 hex 檔重建環境並檢查格子表；`fx_envcheck` 比對 `cse_ref` 與定義。
 - **待辦**：建構引擎負責人加入後重新討論格式（是否改用 HackMD 方案 B 兩層區塊）；改格式時只影響 CSE 的 ENVR 子模組與 golden model 的環境產生器。
@@ -38,14 +38,14 @@
 - **模組**：`rtl/cse/cse_env_mem.sv`（參數 `N_BUF`：1 = 單一 buffer（預設），2 = 雙緩衝；埠不變，`N_BUF = 1` 時 buffer 1 讀到 invalid 與 0）。它是 CSE 核心與記憶體之間的邊界，建構引擎之後也從這裡接入。內部每張表存 ⌈NRD/2⌉ 份 true dual-port 記憶體，每兩組讀取埠共用一份（port A = 寫入或第 2c 組，port B = 第 2c+1 組）；**埠與延遲不可變**。
 - **層級**：`cse_env_mem` 不在 `cse_top` 內；`cse_top` 對外提供 N_CU 組讀取位址／資料及 header 介面。現有模擬由 `cse_system.sv` 在上一層連接 `cse_top` 與 `cse_env_mem`。
 - **讀取埠**：參數 `NRD` 組（每個 CU 一組），每組有三個獨立的同步讀取埠，每個 cycle 都可以同時讀：
-  - DIR：`dir_addr[14:0]` → `dir_data[15:0]`
+  - DIR：`dir_addr[12:0]` → `dir_data[15:0]`
   - CELL：`cell_addr[11:0]` → `cell_data[127:0]`
-  - PTS：`pt_addr[15:0]` → `pt_data[47:0]`，排列為 `{z, y, x}`
-  - 每組有自己的 `rd_buf`（選第 0 或第 1 份緩衝）。
+  - PTS：`pt_addr[15:0]` → `pt_data[32:0]`，11 bit 偏移 `{z, y, x}`
+  - 每組每張表有自己的 buffer 選擇：`rd_buf[p]` = `{pt, cell, dir}`（2026-12-02 起；共用讀埠時同一個 cycle 可能服務不同 buffer 的 CU）。
 - **延遲**：`ENV_RD_LAT` = 1。位址在第 t 個上升緣取樣，資料在第 t+1 個上升緣之後有效。超出深度的位址讀到 0。
 - **header**：兩份緩衝的 valid、err、點數、格數、全域 AABB 直接以暫存器輸出，讀取不需要等 cycle。
-- **深度**：CELL 1024 項、PTS 16384 點。全部 699 題的最大值是 651 格、11,670 點。格式欄位仍保留 12 bit / 16 bit。
-- **寫入規則**（2026-11-14）：寫入 DIR / CELL / PTS 的那個 cycle 會佔用該表每一份的 port A，偶數編號的讀取埠在那個 cycle 讀到的資料未定義。所以寫表的順序是：把該 buffer 的 HDR valid 清成 0 → **等 `cse_idle`**（valid 只在查詢進入 CU 時檢查一次，已在途的查詢還會讀表）→ 寫表 → 把 valid 設回 1。valid = 1 時寫表，模擬會報 `table written while valid`。HDR 是暫存器，隨時可寫。
+- **深度**：參數 `N_CELL`、`N_PT`（預設 1024、16384；`ple_cse_build_top` 用 1024、10240，等於建構引擎的容量）。PTS 拆成兩個 2 的冪次 bank。只存用到的位元：DIR 12 bit `{occ, slot 超出深度, slot}`、CELL 92 bit；讀出時還原成格式字。
+- **寫入規則**（2026-12-02）：每塊 RAM 是 `env_tdp_ram`，port A 在同一個 cycle 只會寫或讀其中一個（kd229y 板上驗證過的寫法；先讀後寫的寫法模擬正確、板上讀不到障礙物，`hw/REPORT_v0_opt.md` 第 8 節）。所以**沒有任何 CU 讀某個 buffer 時，才能寫它的表**。這由 `ple_cse_build_top` 的互鎖保證（I5），並由模擬中的檢查確認（`build writes buffer ... while the planner uses it`）。建構引擎不會先清 HDR valid；舊的「valid = 1 時寫表就報錯」的檢查已移除。HDR 是暫存器，隨時可寫。
 - **寫入埠**（建構引擎用，v1 模擬接 0）：`wr_en`、`wr_buf`、`wr_region`（HDR / DIR / CELL / PTS）、`wr_addr`、`wr_data[127:0]`。HDR 的 word 配置：0 `{err, valid}`、1 點數、2 格數、3–5 glo x/y/z、6–8 ghi x/y/z。
 - **模擬載入**：`+env0=<trace 前綴>`、`+env1=<前綴>`，讀 `<前綴>_{hdr,dir,cell,ptx,pty,ptz}.hex`（golden model `rrtc_fx -T` 產生）。
 - **驗證**：`make -C hw/ple-cse test-env-mem` 把兩份 trace 載入兩份緩衝，經由不同埠把每個位址讀回並和原檔比對，全部相同；對照組（第 1 份載入錯的 trace）報出 DIFF。
@@ -56,11 +56,13 @@
 - **暫存器**：見設計文件第 6 節（CTRL、STATUS、IRQ、MODE、演算法參數、W_MIN、START / GOAL、結果、效能計數器、路徑緩衝 0x400–0x7FF）。
 - **待辦**：PLE 實作 HIF 時把位址表定案，寫回設計文件第 6 節。
 
-## I5：環境緩衝交接（v1：CPU 交接）
+## I5：環境緩衝交接（2026-12-02 起：硬體互鎖）
 
 - CPU 讀建構引擎的完成狀態，把緩衝編號寫進 PLE 的 `MODE.env_buf`，再啟動 PLE；PLE 在整題中固定使用同一份（P4），並經由 `q_env_buf` 傳給 CSE。
-- PLE 完成並回到 idle（`cse_idle = 1`）之後，CPU 才允許建構引擎覆寫那一份緩衝。
-- **之後可選**：建構引擎與 PLE 之間的硬體握手（`env_ready`、緩衝使用中）。
+- `ple_cse_build_top` 的硬體互鎖（kd229y `vcc_v0_top.sv` 的規則）：
+  - 要建 buffer b 時，若規劃正在用 b（PLE busy 或 CSE 不是 idle，且 `MODE.env_buf` = b），建構在硬體裡等到規劃結束才開始。
+  - b 正在建構或排隊時，對 b 下 PLE start 會被丟掉，`plan_rejected` 設為 1（下一次成功的 start 清除）。
+- `ple_top` 為此多了 `start_inhibit`（輸入）、`start_dropped`、`start_taken`、`ple_busy`、`ple_env_buf`（輸出）；其他頂層把 `start_inhibit` 接 0。
 
 ## I6：時脈與重置
 
@@ -77,11 +79,11 @@
 | 常數 | 值 | 用到的區塊 | 定義處 |
 |---|---|---|---|
 | workspace LSB | 2⁻¹⁴ m | PLE（FKU 輸出、r_q 表）、CSE、建構引擎 | `ple_cse_pkg`（`COORD_W`、`PT_W` 註解）、`fx_pose.h` |
-| w_min | −32768 LSB（−2 m，前處理的原點） | PLE（球心轉換）、建構引擎（點量化） | `ple_cse_pkg::W_MIN_LSB`、`fx_pose.c`、`fx_env.h` 的 `ENV_ORIGIN` |
-| 建表規則 | 向零截斷、徑向剔除 19497 LSB、容量 3C/4（C = 16384） | golden、建構引擎 | `sw_rrtc/fx/fx_env.c`；`make -C sw_rrtc fx-xcheck` 對前處理的向量比對 |
+| w_min | −19497 LSB（−1.19 m） | PLE（球心轉換）、建構引擎（點量化） | `ple_cse_pkg::W_MIN_LSB`、`fx_pose.c`、`fx_env.h` 的 `ENV_ORIGIN`、`gen_fx_fku_rtl.py`、`tb/mutants.py`（`fku_m6`）；`hw/rtl/stage_a_v0.v`（kd229y） |
+| 建表規則 | floor 量化、徑向剔除（floor 值平方和 < 19497²）、容量 10240 點 / 每 hash bank 5632 點 / 1024 格 | golden、建構引擎 | `sw_rrtc/fx/fx_env.c` + `hw/golden_v0/vcc_ref.c`（kd229y，原樣連結）；`make -C hw/ple-cse test-sys-v2` 逐字比對建構引擎的輸出 |
 | 查詢格 / 細格位移 | 11 / 9 | CSE、建構引擎 | `ple_cse_pkg::ENV_QSHIFT` / `ENV_FSHIFT` |
 | r_q 表、自碰撞門檻 | 由 golden model 產生（δ_FK = 0.28 mm、r_point = 2.5 mm） | PLE（CTB） | `fx_pose.c` 的 `fx_pose_init` |
-| 點座標解碼 `pt_decode` | 恆等（存完整 16 bit） | CSE、建構引擎 | 設計文件 5.1 |
+| 點座標解碼 `pt_decode` | `q = {查詢格座標, 11 bit 偏移}` | CSE、建構引擎 | `cse_cu.sv`（S3）、`build_engine_v0.v` |
 
 ## 整合前檢查清單
 

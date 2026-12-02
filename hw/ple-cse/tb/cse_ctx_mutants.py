@@ -25,7 +25,7 @@ MUTANTS = {
 
 PKG = ['rtl/common/ple_cse_pkg.sv', 'rtl/cse/cse_cu_pkg.sv']
 CSE = ['rtl/cse/cse_fifo.sv', 'rtl/cse/cse_query_fifo.sv', 'rtl/cse/cse_dispatcher.sv', 'rtl/cse/cse_receiver.sv',
-       'CU', 'rtl/cse/cse_env_mem.sv', 'rtl/cse/cse_top.sv', 'rtl/cse/cse_system.sv']
+       'CU', 'rtl/cse/cse_env_mem.sv', 'rtl/cse/env_tdp_ram.sv', 'rtl/cse/cse_top.sv', 'rtl/cse/cse_system.sv']
 PLE = ['rtl/ple/ple_pkg.sv', 'rtl/ple/ple_robot_pkg.sv', 'rtl/ple/ple_rkg.sv', 'rtl/ple/ple_fku.sv', 'rtl/ple/ple_scu.sv',
        'rtl/ple/ple_qd.sv', 'rtl/ple/ple_smp.sv', 'rtl/ple/ple_tree.sv', 'rtl/ple/ple_nnu.sv', 'rtl/ple/ple_isqrt.sv',
        'rtl/ple/ple_div7.sv', 'rtl/ple/ple_evu.sv', 'rtl/ple/ple_core.sv']

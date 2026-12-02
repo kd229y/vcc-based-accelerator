@@ -43,7 +43,7 @@ module tb_cse_boundary;
   always_ff @(posedge clk) begin
     mem_dir_data  <= 16'h8000;
     mem_cell_data <= one_cell;
-    mem_pt_data   <= {16'd1000, 16'd1000, 16'd1000};
+    mem_pt_data   <= {11'd1000, 11'd1000, 11'd1000};   // offsets in query cell (0,0,0)
   end
 
   initial begin

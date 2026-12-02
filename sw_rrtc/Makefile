@@ -14,7 +14,9 @@ HOST_DIR  ?= $(abspath ../build/sw_rrtc_host)
 
 # -ffp-contract=off on both sides: a fused multiply-add rounds differently and the host/SoC runs
 # would no longer be bit-identical (checked by `make cmp-soc`).
-COMMON := -O2 -std=gnu11 -ffp-contract=off -fno-math-errno -Wall -Wextra -Wdouble-promotion -Isrc
+# build-engine reference rules (radial cull, capacity) of build_engine_v0: kd229y, used unchanged
+VCCREF  := ../hw/golden_v0
+COMMON := -O2 -std=gnu11 -ffp-contract=off -fno-math-errno -Wall -Wextra -Wdouble-promotion -Isrc -I$(VCCREF)
 CORE   := src/env.c src/cc.c src/nn.c src/rrtc.c src/bench.c gen/panda_fk.c gen/problems_panda.c
 
 # ---- SoC knobs (compile-time; the image runs PROB_FIRST..PROB_LAST x SEEDS and stops) ----
@@ -96,7 +98,7 @@ $(HOST_DIR)/rrtc_host: host/main_host.c $(CORE) $(wildcard src/*.h)
 	$(HOSTCC) $(COMMON) -o $@ host/main_host.c $(CORE) -lm
 
 # fixed-point golden model of the PLE/CSE accelerator (fx/, records/20261107-ple-cse-design.md)
-FX_SRCS := fx/fx_plan.c fx/fx_pose.c fx/fx_fk_gen.c fx/fx_env.c
+FX_SRCS := fx/fx_plan.c fx/fx_pose.c fx/fx_fk_gen.c fx/fx_env.c $(VCCREF)/vcc_ref.c
 $(HOST_DIR)/rrtc_fx: host/main_fx.c $(FX_SRCS) $(CORE) $(wildcard src/*.h) $(wildcard fx/*.h)
 	@$(MKDIR) $(HOST_DIR)
 	$(HOSTCC) $(COMMON) -Ifx -o $@ host/main_fx.c $(FX_SRCS) $(CORE) -lm
@@ -106,17 +108,9 @@ $(HOST_DIR)/fx_fkcheck: host/fx_fkcheck.c fx/fx_fk_gen.c $(FX_CHK_SRCS) $(wildca
 	@$(MKDIR) $(HOST_DIR)
 	$(HOSTCC) $(COMMON) -Ifx -o $@ host/fx_fkcheck.c fx/fx_fk_gen.c $(FX_CHK_SRCS) -lm
 
-$(HOST_DIR)/fx_envcheck: host/fx_envcheck.c fx/fx_env.c $(FX_CHK_SRCS) $(wildcard src/*.h) $(wildcard fx/*.h)
+$(HOST_DIR)/fx_envcheck: host/fx_envcheck.c fx/fx_env.c $(VCCREF)/vcc_ref.c $(FX_CHK_SRCS) $(wildcard src/*.h) $(wildcard fx/*.h)
 	@$(MKDIR) $(HOST_DIR)
-	$(HOSTCC) $(COMMON) -Ifx -o $@ host/fx_envcheck.c fx/fx_env.c $(FX_CHK_SRCS) -lm
-
-# fx_env_build / fx_cse_ref against the preprocessing golden vectors (vcc-based-accelerator hw/vectors)
-VCC_VECTORS ?= $(abspath ../hw/vectors)
-$(HOST_DIR)/fx_envxcheck: host/fx_envxcheck.c fx/fx_env.c $(wildcard fx/*.h)
-	@$(MKDIR) $(HOST_DIR)
-	$(HOSTCC) $(COMMON) -Ifx -o $@ host/fx_envxcheck.c fx/fx_env.c -lm
-fx-xcheck: $(HOST_DIR)/fx_envxcheck
-	$(HOST_DIR)/fx_envxcheck $(VCC_VECTORS)
+	$(HOSTCC) $(COMMON) -Ifx -o $@ host/fx_envcheck.c fx/fx_env.c $(VCCREF)/vcc_ref.c $(FX_CHK_SRCS) -lm
 
 # regenerate the fixed-point FK (F = fraction bits, TS = sin/cos table step 2^TS joint LSBs)
 FX_F  ?= 18
@@ -135,7 +129,7 @@ fx-check: $(HOST_DIR)/fx_fkcheck $(HOST_DIR)/fx_envcheck $(HOST_DIR)/fx_scucheck
 	$(HOST_DIR)/fx_scucheck 1000000
 
 fx: $(HOST_DIR)/rrtc_fx $(HOST_DIR)/fx_fkcheck $(HOST_DIR)/fx_envcheck
-.PHONY: fx fx-regen fx-check fx-xcheck
+.PHONY: fx fx-regen fx-check
 
 $(HOST_DIR)/libvcc.so: host/api.c $(CORE) $(wildcard src/*.h)
 	@$(MKDIR) $(HOST_DIR)

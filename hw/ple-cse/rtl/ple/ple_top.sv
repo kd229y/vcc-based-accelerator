@@ -18,6 +18,8 @@
 // Writes to configuration registers while busy are ignored (the core needs them stable). Results and counters
 // stay valid until the next start. STATUS busy is set from the start write on, done from the cycle the run ends.
 // Rules: range_h must be >= 1 (0 divides by zero). start + abort in one write: the abort is ignored.
+// Build interlock (ple_cse_build_top): a start written while start_inhibit = 1 is dropped (start_dropped pulse);
+// ple_busy and ple_env_buf (MODE[0]) tell the build engine which buffer the planner uses.
 // Path length is valid only for SOLVED (0 for every other result). The IRQ stays pending across a start until
 // cleared; a done in the same cycle as a clear keeps it pending.
 module ple_top
@@ -73,7 +75,13 @@ module ple_top
     output logic [TAG_W-1:0]          k_tag,
     // status
     input  logic                      cse_idle,
-    input  logic                      cse_err
+    input  logic                      cse_err,
+    // build interlock
+    input  logic                      start_inhibit,   // drop a start (the build engine owns MODE[0]'s buffer)
+    output logic                      start_dropped,   // pulse: a start was dropped
+    output logic                      start_taken,     // pulse: a start was accepted
+    output logic                      ple_busy,        // STATUS busy
+    output logic                      ple_env_buf      // MODE[0]; frozen while busy
 );
 
   localparam int PW = $clog2(PATH_CAP);
@@ -126,7 +134,7 @@ module ple_top
         s_axil_bvalid <= 1'b1;
         if (wa == 10'h000 && be[0]) begin
           irq_en <= d[2];
-          if (d[0] && !busy) begin go <= 1'b1; done_flag <= 1'b0; end
+          if (d[0] && !busy && !start_inhibit) begin go <= 1'b1; done_flag <= 1'b0; end
           if (d[1]) abort_req <= 1'b1;
         end
         if (wa == 10'h002 && be[0] && d[0]) irq_pend <= 1'b0;
@@ -163,6 +171,11 @@ module ple_top
   end
   assign irq = irq_en && irq_pend;
   wire st_busy = busy || go;                            // no gap between the start write and the core busy
+  wire start_wr = wr_fire && wa == 10'h000 && s_axil_wstrb[0] && s_axil_wdata[0] && !busy;
+  assign start_dropped = start_wr && start_inhibit;
+  assign start_taken   = start_wr && !start_inhibit;
+  assign ple_busy      = st_busy;
+  assign ple_env_buf   = mode[0];
   wire st_done = (done_flag || done) && !go;            // no gap between the core idle and done_flag
 
   // ---------------------------------------------------------------- performance counters (cleared by start)

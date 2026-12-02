@@ -68,7 +68,8 @@ module ple_cse_vcc_build_top
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf,
       .q_cx, .q_cy, .q_cz, .q_r,
       .r_valid, .r_ready, .r_tag, .r_user, .r_status,
-      .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err
+      .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err,
+      .start_inhibit(1'b0), .start_dropped(), .start_taken(), .ple_busy(), .ple_env_buf()
   );
 
   cse_vcc_build_system u_env_cse (

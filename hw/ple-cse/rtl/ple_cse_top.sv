@@ -45,7 +45,7 @@ module ple_cse_top
   logic [1:0]                r_status;
 
   localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
-  logic [MEM_PORTS-1:0]                rd_buf;
+  logic [MEM_PORTS-1:0][2:0]           rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
   logic [MEM_PORTS-1:0][15:0]          dir_data;
   logic [MEM_PORTS-1:0][SLOT_W-1:0]    cell_addr;
@@ -63,7 +63,8 @@ module ple_cse_top
       .s_axil_bresp, .s_axil_bvalid, .s_axil_bready, .s_axil_araddr, .s_axil_arvalid, .s_axil_arready,
       .s_axil_rdata, .s_axil_rresp, .s_axil_rvalid, .s_axil_rready, .irq,
       .q_valid, .q_ready, .q_tag, .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r,
-      .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err);
+      .r_valid, .r_ready, .r_tag, .r_user, .r_status, .k_valid, .k_ready, .k_all, .k_tag, .cse_idle, .cse_err,
+      .start_inhibit(1'b0), .start_dropped(), .start_taken(), .ple_busy(), .ple_env_buf());
 
   cse_top #(.N_CU(N_CU), .SHARED_ENV(SHARED_ENV), .SHARED_ENV_PORTS(SHARED_ENV_PORTS), .N_BUF(N_BUF), .INPUT_FIFO_DEPTH(Q_DEPTH)) u_cse (
       .clk, .rst_n,

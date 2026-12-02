@@ -2,11 +2,11 @@
 #pragma once
 #include <stdint.h>
 
-#define ENV_G          32                  // query cells per axis (12.5 cm), origin -2 m
-#define ENV_ORIGIN     32768               // q = world Q14 + ENV_ORIGIN (same as the preprocessing)
-#define ENV_CULL_R     19497               // radial cull: ceil(1.19 m * 2^14)
-#define ENV_HASH_CAP   16384               // preprocessing hash capacity C: at most 3C/4 points
-#define ENV_ST_OK      0                   // build status codes of the preprocessing
+#define ENV_G          20                  // query cells per axis (12.5 cm), origin w_min = -1.19 m
+#define ENV_ORIGIN     19497               // q = floor(world * 2^14) + ENV_ORIGIN = ... - w_min
+#define ENV_CULL_R     19497               // radial cull: floor values with x^2 + y^2 + z^2 < 19497^2 are kept
+#define ENV_BANKS      2                   // hash banks of build_engine_v0 (capacity rules, vcc_ref.c)
+#define ENV_ST_OK      0                   // build status codes of build_engine_v0
 #define ENV_ST_CAP     4
 #define ENV_ST_INVALID 5
 #define ENV_QSHIFT     11                  // query cell = q >> 11
@@ -41,9 +41,9 @@ typedef struct {
 
 extern fx_cse_stats_t fx_cs;
 
-// Raw float points (metres, robot base frame) -> filtered, tabled environment (same result as the
-// preprocessing build engine); hash_cap = its hash capacity C (ENV_HASH_CAP on the board)
-void fx_env_build(const float *x, const float *y, const float *z, uint32_t n, uint32_t hash_cap, fx_env_t *e);
+// Raw float points (metres, robot base frame) -> filtered, tabled environment (same result as
+// build_engine_v0 with nb hash banks, ENV_BANKS on the board; CELL AABBs exact, the engine rounds them outward)
+void fx_env_build(const float *x, const float *y, const float *z, uint32_t n, int nb, fx_env_t *e);
 // CSE reference, structured like the hardware (global cull, range, dir, local AABB, points); 1 = hit
 int fx_cse_ref(const fx_env_t *e, int32_t cx, int32_t cy, int32_t cz, uint32_t rq);
 // Definition: exists p with |c - p|^2 <= rq^2 (brute force over all points)

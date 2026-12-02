@@ -44,7 +44,7 @@ module cse_vcc_system
 );
 
   logic top_q_ready, top_cse_idle;
-  logic [1:0]                       rd_buf;
+  logic [1:0][2:0]                  rd_buf;
   logic [1:0][DIR_AW-1:0]          dir_addr;
   logic [1:0][15:0]                dir_data;
   logic [1:0][SLOT_W-1:0]          cell_addr;

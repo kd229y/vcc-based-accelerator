@@ -40,7 +40,7 @@ module cse_system
 );
 
   localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
-  logic [MEM_PORTS-1:0]                    rd_buf;
+  logic [MEM_PORTS-1:0][2:0]               rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]        dir_addr;
   logic [MEM_PORTS-1:0][15:0]              dir_data;
   logic [MEM_PORTS-1:0][SLOT_W-1:0]        cell_addr;

@@ -76,6 +76,7 @@ module cse_cu
     id_t                id;
     logic [PT_AW-1:0]   base;
     logic [COUNT_W-1:0] count;
+    logic [4:0]         gx, gy, gz;                  // query cell: PTS words are offsets from its origin
   } cell_tok_t;
 
   typedef struct packed {                            // read by S2
@@ -149,6 +150,7 @@ module cse_cu
   logic [COUNT_W-1:0] s3_issue_left;
   logic [PEND_W-1:0] s3_pending;
   logic pt_want, pt_issue, pt_return_valid;
+  logic [4:0] s3_gx, s3_gy, s3_gz, ret_gx, ret_gy, ret_gz;   // query cell of the issued / returning point
   logic d0_valid, d1_valid, d2_valid;
   cse_dist_d0_t d0_payload;
   cse_dist_d1_t d1_payload;
@@ -379,6 +381,9 @@ module cse_cu
               s2_out_payload.id    <= voxel_payload.id;
               s2_out_payload.base  <= '0;
               s2_out_payload.count <= '0;
+              s2_out_payload.gx    <= '0;
+              s2_out_payload.gy    <= '0;
+              s2_out_payload.gz    <= '0;
               s2_state <= S2_OUT;
             end else if (!canc[voxel_payload.id]) begin
               s2_voxel <= voxel_payload;
@@ -418,6 +423,9 @@ module cse_cu
             s2_out_payload.id    <= s2_voxel.id;
             s2_out_payload.base  <= cell_word.base;
             s2_out_payload.count <= cell_word.count;
+            s2_out_payload.gx    <= s2_voxel.gx;
+            s2_out_payload.gy    <= s2_voxel.gy;
+            s2_out_payload.gz    <= s2_voxel.gz;
             s2_state <= S2_OUT;
           end
         end
@@ -477,6 +485,12 @@ module cse_cu
       s3_id          <= '0;
       s3_issue_addr  <= '0;
       s3_issue_left  <= '0;
+      s3_gx          <= '0;
+      s3_gy          <= '0;
+      s3_gz          <= '0;
+      ret_gx         <= '0;
+      ret_gy         <= '0;
+      ret_gz         <= '0;
       s3_pending     <= '0;
       pt_return_valid <= 1'b0;
       d0_valid       <= 1'b0;
@@ -487,14 +501,15 @@ module cse_cu
       d2_payload     <= '0;
     end else begin
       pt_return_valid <= pt_issue;
+      if (pt_issue) begin ret_gx <= s3_gx; ret_gy <= s3_gy; ret_gz <= s3_gz; end
       d0_valid <= pt_return_valid;
       d1_valid <= d0_valid;
       d2_valid <= d1_valid;
 
       if (pt_return_valid) begin
-        px = $signed({3'b000, mem_pt_data[15:0]});
-        py = $signed({3'b000, mem_pt_data[31:16]});
-        pz = $signed({3'b000, mem_pt_data[47:32]});
+        px = $signed({3'b000, ret_gx, mem_pt_data[AOFF_W-1:0]});      // q = {query cell, 11-bit offset}
+        py = $signed({3'b000, ret_gy, mem_pt_data[2*AOFF_W-1:AOFF_W]});
+        pz = $signed({3'b000, ret_gz, mem_pt_data[3*AOFF_W-1:2*AOFF_W]});
         d0_payload.dx <= $signed({s3c.cx[COORD_W-1], s3c.cx}) - px;
         d0_payload.dy <= $signed({s3c.cy[COORD_W-1], s3c.cy}) - py;
         d0_payload.dz <= $signed({s3c.cz[COORD_W-1], s3c.cz}) - pz;
@@ -534,6 +549,7 @@ module cse_cu
             s3_cell_active <= 1'b1;
             s3_issue_addr  <= cell_payload.base;
             s3_issue_left  <= cell_payload.count;
+            s3_gx <= cell_payload.gx; s3_gy <= cell_payload.gy; s3_gz <= cell_payload.gz;
           end else begin
             s3_cell_active <= 1'b0;
           end
@@ -543,6 +559,7 @@ module cse_cu
           s3_cell_active <= 1'b1;
           s3_issue_addr  <= cell_payload.base;
           s3_issue_left  <= cell_payload.count;
+          s3_gx <= cell_payload.gx; s3_gy <= cell_payload.gy; s3_gz <= cell_payload.gz;
         end
       end
 

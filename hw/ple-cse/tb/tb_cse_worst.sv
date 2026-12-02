@@ -46,7 +46,10 @@ module tb_cse_worst;
   always_ff @(posedge clk) begin
     mem_dir_data  <= 16'h8000;
     mem_cell_data <= dense_cell;
-    mem_pt_data   <= {16'hffff, 16'hffff, 16'hffff};
+    // PTS holds 11-bit offsets, so every point lies inside its own query cell and a 729-cell sphere can no
+    // longer miss all points: points at the cell origins, the run ends at the first hit. The no-hit worst
+    // case is tb_cse_array_worst (same change as hw/patches/ple-cse-pts-offset.patch).
+    mem_pt_data   <= {11'd0, 11'd0, 11'd0};
   end
 
   always_ff @(posedge clk) begin
@@ -92,7 +95,7 @@ module tb_cse_worst;
       if (cycles - accepted_at > 64'(MAX_LAT)) $fatal(1, "CSE exceeded MAX_LAT before response");
     end
     latency = cycles - accepted_at;
-    if (r_payload.tag != 1 || r_payload.user != 16'hbeef || r_payload.status != ST_MISS)
+    if (r_payload.tag != 1 || r_payload.user != 16'hbeef || r_payload.status != ST_HIT)
       $fatal(1, "wrong dense-workload response");
     @(posedge clk);
     if (!cse_idle) @(posedge clk);

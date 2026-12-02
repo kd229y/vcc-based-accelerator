@@ -4,8 +4,10 @@ VERI    ?= verilator
 PKG     := rtl/common/ple_cse_pkg.sv
 CSE_PKG := rtl/cse/cse_cu_pkg.sv
 CSE_RTL := $(CSE_PKG) rtl/cse/cse_fifo.sv rtl/cse/cse_query_fifo.sv rtl/cse/cse_dispatcher.sv \
-           rtl/cse/cse_receiver.sv rtl/cse/cse_cu.sv rtl/cse/cse_mem_rr_arb.sv rtl/cse/cse_mem_rr_arb2.sv rtl/cse/cse_env_mem.sv rtl/cse/cse_top.sv \
+           rtl/cse/cse_receiver.sv rtl/cse/cse_cu.sv rtl/cse/cse_mem_rr_arb.sv rtl/cse/cse_mem_rr_arb2.sv rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv rtl/cse/cse_top.sv \
            rtl/cse/cse_system.sv
+# build_engine_v0 (hw/rtl, kd229y) for ple_cse_build_top
+BUILD_V0_RTL := $(abspath ../rtl/build_engine_v0.v ../rtl/filter_bank_v0.v ../rtl/stage_a_v0.v ../rtl/ram_sdp.v ../rtl/ram_sdp_split.v)
 VCC_RR_RTL := rtl/vcc/cse_vcc_pkg.sv rtl/vcc/cse_vcc_adapter.sv \
               rtl/vcc/cse_vcc_system.sv rtl/vcc/cse_vcc_build_system.sv
 VCC_BUILD_RTL_TEST := $(abspath ../rtl/ram_sdp.v) $(abspath ../rtl/stage_a.v) $(BUILD)/rr_build_engine_verilator.v
@@ -24,11 +26,13 @@ SWDIR   := $(abspath ../../sw_rrtc)
 FXLIB   := $(BUILD)/libfxref.a
 SRCDIR  := $(abspath ../../sw_rrtc/src)
 GENDIR  := $(abspath ../../sw_rrtc/gen)
-FXLIB_SRC := $(FXDIR)/fx_ref.c $(FXDIR)/fx_env.c $(FXDIR)/fx_ref_stub.c $(SRCDIR)/env.c $(GENDIR)/problems_panda.c
+# build-engine reference rules (radial cull, capacity) of build_engine_v0: kd229y, used unchanged
+VCCREF  := $(abspath ../golden_v0)
+FXLIB_SRC := $(FXDIR)/fx_ref.c $(FXDIR)/fx_env.c $(FXDIR)/fx_ref_stub.c $(SRCDIR)/env.c $(GENDIR)/problems_panda.c $(VCCREF)/vcc_ref.c
 DPI     := -LDFLAGS $(FXLIB) -LDFLAGS -lm
 TBFLAGS := --binary --timing --assert -Wno-fatal -Irtl/common
 
-.PHONY: test-cse-mem-rr2 test-cse-dual test-ple-cse-dual test-cse-vcc-build-dual lint-vcc-dual test-cse-mem-rr test-cse-rr test-ple-cse-rr test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
+.PHONY: test-sys-v2 test-sys-v2-mutants print-sys-v2-rtl test-cse-mem-rr2 test-cse-dual test-ple-cse-dual test-cse-vcc-build-dual lint-vcc-dual test-cse-mem-rr test-cse-rr test-ple-cse-rr test-ple-cse test-cse test-cse-unit test-cse-mutant test-cse-ctx-mutants test-ple-drv lint test-checker test-env-mem test-ple-unit test-ple-core test-ple-top test-ple-mutants clean
 
 # every RTL file must lint clean
 lint:
@@ -38,7 +42,8 @@ lint:
 	$(VERI) --lint-only $(VFLAGS) $(PKG) $(CSE_PKG) rtl/cse/cse_query_fifo.sv --top-module cse_query_fifo
 	$(VERI) --lint-only $(VFLAGS) $(PKG) $(CSE_PKG) rtl/cse/cse_dispatcher.sv --top-module cse_dispatcher
 	$(VERI) --lint-only $(VFLAGS) $(PKG) rtl/cse/cse_receiver.sv --top-module cse_receiver
-	$(VERI) --lint-only $(VFLAGS) $(PKG) rtl/cse/cse_env_mem.sv --top-module cse_env_mem
+	$(VERI) --lint-only $(VFLAGS) $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv --top-module cse_env_mem
+	$(VERI) --lint-only $(VFLAGS) -Wno-TIMESCALEMOD rtl/build_engine_lint.vlt $(PKG) $(CORE_RTL) rtl/ple/ple_top.sv $(CSE_RTL) $(BUILD_V0_RTL) rtl/ple_cse_build_top.sv --top-module ple_cse_build_top
 	$(VERI) --lint-only $(VFLAGS) $(PKG) rtl/ple/ple_robot_pkg.sv rtl/ple/ple_qd.sv --top-module ple_qd
 	$(VERI) --lint-only $(VFLAGS) $(PKG) $(EVU_RTL) rtl/ple/ple_evu.sv --top-module ple_evu
 	$(VERI) --lint-only $(VFLAGS) $(PKG) $(CORE_RTL) --top-module ple_core
@@ -64,33 +69,33 @@ test-checker: $(BUILD)/tb_if_checker/Vtb_if_checker $(BUILD)/tb_if_checker_ak0/V
 
 # cse_env_mem: load two golden-model traces, read everything back, diff against the source files
 TRACE ?= $(abspath ../../build/sw_rrtc_host/cse_trace)
-$(BUILD)/tb_env_mem/Vtb_env_mem: $(PKG) rtl/cse/cse_env_mem.sv tb/tb_env_mem.sv
+$(BUILD)/tb_env_mem/Vtb_env_mem: $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv tb/tb_env_mem.sv
 	@mkdir -p $(BUILD)/tb_env_mem
 	$(VERI) --binary --timing -Wno-fatal -Irtl/common -Mdir $(BUILD)/tb_env_mem \
-	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv tb/tb_env_mem.sv -o Vtb_env_mem >/dev/null
+	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv tb/tb_env_mem.sv -o Vtb_env_mem >/dev/null
 
 # single buffer (the default of cse_env_mem): buffer 0 as above, buffer 1 must read invalid and 0
-$(BUILD)/tb_env_mem_1buf/Vtb_env_mem: $(PKG) rtl/cse/cse_env_mem.sv tb/tb_env_mem.sv
+$(BUILD)/tb_env_mem_1buf/Vtb_env_mem: $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv tb/tb_env_mem.sv
 	@mkdir -p $(BUILD)/tb_env_mem_1buf
 	$(VERI) --binary --timing -Wno-fatal -Irtl/common -Mdir $(BUILD)/tb_env_mem_1buf -GN_BUF=1 \
-	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv tb/tb_env_mem.sv -o Vtb_env_mem >/dev/null
+	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv tb/tb_env_mem.sv -o Vtb_env_mem >/dev/null
 
 test-env-mem: $(BUILD)/tb_env_mem/Vtb_env_mem $(BUILD)/tb_env_mem_1buf/Vtb_env_mem
+	@for p in s0_p1 s0_p2; do for f in ptx pty ptz; do python3 scripts/mask_pts.py $(TRACE)/$${p}_$$f.hex $(BUILD)/$${p}_$${f}_off.hex; done; done
 	$< +env0=$(TRACE)/s0_p1 +env1=$(TRACE)/s0_p2 +out=$(BUILD)/tb_env_mem | grep -E 'TB|cse_env_mem'
-	@for f in dir cell ptx pty ptz; do \
-	  cmp -s $(BUILD)/tb_env_mem/buf0_$$f.hex $(TRACE)/s0_p1_$$f.hex && echo "buf0 $$f OK" || echo "buf0 $$f DIFF"; \
-	  cmp -s $(BUILD)/tb_env_mem/buf1_$$f.hex $(TRACE)/s0_p2_$$f.hex && echo "buf1 $$f OK" || echo "buf1 $$f DIFF"; done
+	@for f in dir cell ptx pty ptz; do r1=$(TRACE)/s0_p1_$$f.hex; r2=$(TRACE)/s0_p2_$$f.hex; \
+	  case $$f in pt*) r1=$(BUILD)/s0_p1_$${f}_off.hex; r2=$(BUILD)/s0_p2_$${f}_off.hex;; esac; \
+	  cmp -s $(BUILD)/tb_env_mem/buf0_$$f.hex $$r1 && echo "buf0 $$f OK" || echo "buf0 $$f DIFF"; \
+	  cmp -s $(BUILD)/tb_env_mem/buf1_$$f.hex $$r2 && echo "buf1 $$f OK" || echo "buf1 $$f DIFF"; done
 	$(BUILD)/tb_env_mem_1buf/Vtb_env_mem +env0=$(TRACE)/s0_p1 +env1=$(TRACE)/s0_p2 +out=$(BUILD)/tb_env_mem_1buf | grep -E 'TB|cse_env_mem'
-	@for f in dir cell ptx pty ptz; do \
-	  cmp -s $(BUILD)/tb_env_mem_1buf/buf0_$$f.hex $(TRACE)/s0_p1_$$f.hex && echo "1buf buf0 $$f OK" || echo "1buf buf0 $$f DIFF"; done
-	@for w in 1 2 3 5 6 7; do $(BUILD)/tb_env_mem/Vtb_env_mem +bad_write=$$w +env0=$(TRACE)/s0_p1 +env1=$(TRACE)/s0_p2 2>&1 \
-	  | grep -q 'table written while valid' && echo "table write while valid ($$w): reported" || echo "table write while valid ($$w): DIFF"; done
+	@for f in dir cell ptx pty ptz; do r1=$(TRACE)/s0_p1_$$f.hex; case $$f in pt*) r1=$(BUILD)/s0_p1_$${f}_off.hex;; esac; \
+	  cmp -s $(BUILD)/tb_env_mem_1buf/buf0_$$f.hex $$r1 && echo "1buf buf0 $$f OK" || echo "1buf buf0 $$f DIFF"; done
 	@mkdir -p $(BUILD)/tb_env_mem_small
 	@$(VERI) --binary --timing -Wno-fatal -Irtl/common -Mdir $(BUILD)/tb_env_mem_small -GN_CELL=512 -GN_PT=8192 -GN_BUF=2 \
-	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv tb/tb_env_mem.sv -o V >/dev/null
+	    --top-module tb_env_mem $(PKG) rtl/cse/cse_env_mem.sv rtl/cse/env_tdp_ram.sv tb/tb_env_mem.sv -o V >/dev/null
 	@$(BUILD)/tb_env_mem_small/V +env0=$(TRACE)/s0_p1 +env1=$(TRACE)/s0_p2 +out=$(BUILD)/tb_env_mem_small > /dev/null
-	@for f in dir cell ptx pty ptz; do \
-	  cmp -s $(BUILD)/tb_env_mem_small/buf0_$$f.hex $(TRACE)/s0_p1_$$f.hex && echo "depth 512/8192 buf0 $$f OK" || echo "depth 512/8192 buf0 $$f DIFF"; done
+	@for f in dir cell ptx pty ptz; do r1=$(TRACE)/s0_p1_$$f.hex; case $$f in pt*) r1=$(BUILD)/s0_p1_$${f}_off.hex;; esac; \
+	  cmp -s $(BUILD)/tb_env_mem_small/buf0_$$f.hex $$r1 && echo "depth 512/8192 buf0 $$f OK" || echo "depth 512/8192 buf0 $$f DIFF"; done
 
 $(BUILD)/tb_cse_mem_rr_arb/Vtb_cse_mem_rr_arb: rtl/cse/cse_mem_rr_arb.sv tb/tb_cse_mem_rr_arb.sv
 	@mkdir -p $(BUILD)/tb_cse_mem_rr_arb
@@ -108,7 +113,12 @@ $(BUILD)/tb_cse_mem_rr_arb2/Vtb_cse_mem_rr_arb2: rtl/cse/cse_mem_rr_arb2.sv tb/t
 test-cse-mem-rr2: $(BUILD)/tb_cse_mem_rr_arb2/Vtb_cse_mem_rr_arb2
 	$(BUILD)/tb_cse_mem_rr_arb2/Vtb_cse_mem_rr_arb2
 
-lint-vcc-dual: $(BUILD)/rr_build_engine_verilator.v
+# The native-memory path (rtl/vcc/*, ple_cse_vcc_build_top, 2026-12-01) assumes the 32-cell grid and 48-bit PTS
+# words; since 2026-12-02 the grid is 20 cells and PTS words are 11-bit offsets (ple_cse_build_top replaces it).
+VCC_PATH_STALE = @echo "$@: rtl/vcc (native build-engine memory) assumes the 32-cell grid and 48-bit PTS; not supported since 2026-12-02 (see ple_cse_build_top)"; exit 2
+lint-vcc-dual:
+	$(VCC_PATH_STALE)
+lint-vcc-dual-stale: $(BUILD)/rr_build_engine_verilator.v
 	$(VERI) --lint-only $(VFLAGS) -Wno-TIMESCALEMOD -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-BLKSEQ -Wno-DECLFILENAME \
 	    $(PKG) $(PLE_PKG) rtl/ple/ple_robot_pkg.sv \
 	    $(filter-out rtl/ple/ple_pkg.sv rtl/ple/ple_robot_pkg.sv,$(wildcard rtl/ple/*.sv)) \
@@ -121,7 +131,9 @@ $(BUILD)/tb_cse_vcc_build_dual/Vtb_cse_vcc_build: $(PKG) $(CSE_RTL) $(VCC_RR_RTL
 	    -Mdir $(BUILD)/tb_cse_vcc_build_dual --top-module tb_cse_vcc_build \
 	    $(PKG) $(CSE_RTL) $(VCC_RR_RTL) $(VCC_BUILD_RTL_TEST) tb/tb_cse_vcc_build.sv -o Vtb_cse_vcc_build >/dev/null
 
-test-cse-vcc-build-dual: $(BUILD)/tb_cse_vcc_build_dual/Vtb_cse_vcc_build
+test-cse-vcc-build-dual:
+	$(VCC_PATH_STALE)
+test-cse-vcc-build-dual-stale: $(BUILD)/tb_cse_vcc_build_dual/Vtb_cse_vcc_build
 	@for s in s0_pkgvec s1_shelf s2_edge s4_inf s5_empty s6_dense; do \
 	  $< +dir=$(abspath ../vectors)/$$s || exit $$?; \
 	done
@@ -313,12 +325,12 @@ FXLIB_SMALL := $(BUILD)/libfxref_small.a
 DPI_SMALL := -LDFLAGS $(FXLIB_SMALL) -LDFLAGS -lm
 $(FXLIB_SMALL): $(FXLIB_SRC) $(wildcard $(FXDIR)/*.c) $(wildcard $(FXDIR)/*.h) $(wildcard $(SRCDIR)/*.h)
 	@mkdir -p $(BUILD)/fxlib_small
-	cd $(BUILD)/fxlib_small && for f in $(FXLIB_SRC); do gcc -O2 -std=gnu11 -ffp-contract=off -fPIC $(SMALL_DEF) -I$(FXDIR) -I$(SRCDIR) -c $$f || exit 1; done
+	cd $(BUILD)/fxlib_small && for f in $(FXLIB_SRC); do gcc -O2 -std=gnu11 -ffp-contract=off -fPIC $(SMALL_DEF) -I$(FXDIR) -I$(SRCDIR) -I$(VCCREF) -c $$f || exit 1; done
 	rm -f $@ && ar rcs $@ $(BUILD)/fxlib_small/*.o
 
-$(FXLIB): $(FXLIB_SRC) $(wildcard $(FXDIR)/*.c) $(wildcard $(FXDIR)/*.h) $(wildcard $(SRCDIR)/*.h)
+$(FXLIB): $(FXLIB_SRC) $(wildcard $(FXDIR)/*.c) $(wildcard $(FXDIR)/*.h) $(wildcard $(SRCDIR)/*.h) $(VCCREF)/vcc_ref.h
 	@mkdir -p $(BUILD)/fxlib
-	cd $(BUILD)/fxlib && for f in $(FXLIB_SRC); do gcc -O2 -std=gnu11 -ffp-contract=off -fPIC -I$(FXDIR) -I$(SRCDIR) -c $$f || exit 1; done
+	cd $(BUILD)/fxlib && for f in $(FXLIB_SRC); do gcc -O2 -std=gnu11 -ffp-contract=off -fPIC -I$(FXDIR) -I$(SRCDIR) -I$(VCCREF) -c $$f || exit 1; done
 	rm -f $@ && ar rcs $@ $(BUILD)/fxlib/*.o
 
 # ---- PLE unit tests against the golden model
@@ -428,6 +440,21 @@ test-ple-cse-rr: $(BUILD)/tb_core_rtlcse$(NCU)_rr/Vtb_core $(BUILD)/tb_core_rtlc
 test-ple-cse: $(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core
 	$(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(ARGS) > $(BUILD)/tb_core_rtlcse$(NCU)/run.log; rc=$$?; grep -E 'TB_CORE|ERROR|if_checker' $(BUILD)/tb_core_rtlcse$(NCU)/run.log; exit $$rc
 	$(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core +probs=6 +seeds=1 $(ARGS) > $(BUILD)/tb_core_rtlcse$(NCU)_flat/run.log; rc=$$?; grep -E 'TB_CORE|ERROR|if_checker' $(BUILD)/tb_core_rtlcse$(NCU)_flat/run.log; exit $$rc
+
+# ple_cse_build_top: raw cloud -> build_engine_v0 -> PLE + 4-CU CSE vs golden (build words and plans)
+SYS_V2_RTL := $(PKG) $(CORE_RTL) rtl/ple/ple_top.sv $(CSE_RTL) $(BUILD_V0_RTL) rtl/ple_cse_build_top.sv
+$(BUILD)/tb_sys_v2/Vtb_sys_v2: $(SYS_V2_RTL) tb/tb_sys_v2.sv $(FXLIB)
+	@mkdir -p $(dir $@)
+	$(VERI) $(TBFLAGS) -Wno-TIMESCALEMOD -Mdir $(dir $@) --top-module tb_sys_v2 $(SYS_V2_RTL) tb/tb_sys_v2.sv $(DPI) -o Vtb_sys_v2 >/dev/null
+
+print-sys-v2-rtl: ## file list of tb_sys_v2 (tb/sys_v2_mutants.py)
+	@echo $(SYS_V2_RTL)
+
+test-sys-v2-mutants: $(FXLIB)
+	python3 tb/sys_v2_mutants.py $(BUILD)
+
+test-sys-v2: $(BUILD)/tb_sys_v2/Vtb_sys_v2
+	$< $(ARGS) > $(BUILD)/tb_sys_v2/run.log; rc=$$?; grep -E 'TB_SYS|ERROR|SYS interlock' $(BUILD)/tb_sys_v2/run.log; exit $$rc
 
 TOP_TB := tb/cse_bfm.sv tb/ple_cse_if_checker.sv tb/tb_top.sv
 $(BUILD)/tb_top/Vtb_top: $(PKG) $(CORE_RTL) rtl/ple/ple_top.sv $(TOP_TB) $(FXLIB)

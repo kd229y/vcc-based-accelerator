@@ -61,7 +61,7 @@ module cse_rtl
 `endif
 
   localparam int MEM_PORTS = SHARED_ENV ? SHARED_ENV_PORTS : N_CU;
-  logic [MEM_PORTS-1:0]                rd_buf;
+  logic [MEM_PORTS-1:0][2:0]           rd_buf;
   logic [MEM_PORTS-1:0][DIR_AW-1:0]    dir_addr;
   logic [MEM_PORTS-1:0][15:0]          dir_data;
   logic [MEM_PORTS-1:0][SLOT_W-1:0]    cell_addr;
@@ -127,7 +127,12 @@ module cse_rtl
       for (int i = 0; i < ENV_NCELL; ++i) wr(ENV_DIR, i, 128'(fx_ref_env_word(1, i, 0)));
       for (int i = 0; i < nc; ++i)
         wr(ENV_CELL, i, {fx_ref_env_word(2, i, 3), fx_ref_env_word(2, i, 2), fx_ref_env_word(2, i, 1), fx_ref_env_word(2, i, 0)});
-      for (int i = 0; i < np; ++i) wr(ENV_PTS, i, {80'd0, 16'(fx_ref_env_word(3, i, 1)), 32'(fx_ref_env_word(3, i, 0))});
+      for (int i = 0; i < np; ++i) begin                   // PTS word: 11-bit offsets from the query-cell origin
+        int xy, zz;
+        xy = fx_ref_env_word(3, i, 0);                     // {py, px}
+        zz = fx_ref_env_word(3, i, 1);                     // pz
+        wr(ENV_PTS, i, {95'd0, zz[AOFF_W-1:0], xy[16 +: AOFF_W], xy[AOFF_W-1:0]});
+      end
       for (int i = 1; i < HDR_WORDS; ++i) wr(ENV_HDR, i, 128'(fx_ref_env_word(0, i, 0)));
       hdr0 = fx_ref_env_word(0, 0, 0);
       wr(ENV_HDR, 0, 128'(hdr0));

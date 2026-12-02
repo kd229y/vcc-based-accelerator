@@ -111,11 +111,13 @@ long long fx_ref_self_info(int i, int *a, int *b, int *oa, int *ob, long long *o
 
 // ---- QD + CSE: environment of a MotionBenchMaker problem, golden pose environment check
 #include "fx_env.h"
+#include <string.h>
 #include <stdlib.h>
 #include "env.h"
 #include "problems.h"
 
 static fx_env_t ref_env;
+static points_t ref_raw;                    // raw cloud of the loaded problem (before the radial cull)
 static int ref_cse(int32_t cx, int32_t cy, int32_t cz, uint32_t rq) { return fx_cse_ref(&ref_env, cx, cy, cz, rq); }
 
 // builds format-v0 environment of problem i (same as rrtc_fx); flat = 1 queries fine spheres only
@@ -126,9 +128,36 @@ int fx_ref_env_load(int i, int flat)
     if (!mem) mem = malloc(1u << 27);
     arena_init(mem, 1u << 27);
     pc_sample(&problems[i], &raw);
+    ref_raw = raw;
     fx_pose_init(FX_DELTA_FK_MM * 1e-3, flat, ref_cse);
-    fx_env_build(raw.x, raw.y, raw.z, raw.n, ENV_HASH_CAP, &ref_env);
+    fx_env_build(raw.x, raw.y, raw.z, raw.n, ENV_BANKS, &ref_env);
     return ref_env.valid ? (int)ref_env.n_pts : -1;
+}
+// raw cloud of the loaded problem, the build engine's input: point count, binary32 bits of axis k of point i
+int fx_ref_raw_n(void) { return (int)ref_raw.n; }
+int fx_ref_raw_word(int i, int k)
+{
+    const float v = k == 0 ? ref_raw.x[i] : k == 1 ? ref_raw.y[i] : ref_raw.z[i];
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    return (int)u;
+}
+// build status of the loaded environment (ENV_ST_*)
+int fx_ref_env_status(void) { return ref_env.status; }
+// a test cloud from the testbench (binary32 bits per axis) instead of a problem: put n points, then build
+#define REF_CUST_MAX 65536
+static float cust_x[REF_CUST_MAX], cust_y[REF_CUST_MAX], cust_z[REF_CUST_MAX];
+void fx_ref_raw_put(int i, int xb, int yb, int zb)
+{
+    if (i < 0 || i >= REF_CUST_MAX) return;
+    memcpy(&cust_x[i], &xb, 4); memcpy(&cust_y[i], &yb, 4); memcpy(&cust_z[i], &zb, 4);
+}
+int fx_ref_env_custom(int n)
+{
+    ref_raw.x = cust_x; ref_raw.y = cust_y; ref_raw.z = cust_z;
+    ref_raw.n = (uint32_t)(n < REF_CUST_MAX ? n : REF_CUST_MAX);
+    fx_env_build(ref_raw.x, ref_raw.y, ref_raw.z, ref_raw.n, ENV_BANKS, &ref_env);
+    return ref_env.status;
 }
 // 32-bit word w of entry addr of the loaded environment in the cse_env_mem write-port layout (fx_env_dump):
 // region 0 HDR (word addr), 1 DIR, 2 CELL (w = 0..3 of the 128-bit word), 3 PTS (w 0 = {y, x}, 1 = z)
