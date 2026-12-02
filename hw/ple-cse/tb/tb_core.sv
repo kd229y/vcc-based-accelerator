@@ -125,9 +125,13 @@ module tb_core #(parameter bit FLAT = 1'b0, parameter bit AK = 1'b0, parameter i
     int st[8], sh[7], w;
     shortint sg[14], path[448];
     longint unsigned c0, b0[B_N];
+    longint unsigned l0[5];
     int nq0, nk0;
     void'(fx_ref_solve(prob, sd, iters, RANGE, st, sg, sh, path));
     c0 = run_cycles; nq0 = u_cse.nq; nk0 = u_cse.nkilled;
+`ifdef RTL_CSE
+    foreach (l0[k]) l0[k] = u_cse.ld_sum(k);
+`endif
     foreach (bk[b]) b0[b] = bk[b];
     n_connect = 0;
     if (expect_err) u_cse.err_at = u_cse.nq + 100;           // the 100th query from now answers ERROR
@@ -156,6 +160,10 @@ module tb_core #(parameter bit FLAT = 1'b0, parameter bit AK = 1'b0, parameter i
                          run_cycles - c0);
         foreach (bk[b]) begin bucket_e be; be = bucket_e'(b); line = {line, $sformatf(" %s=%0d", be.name(), bk[b] - b0[b])}; end
         $display("%s", line);
+`ifdef RTL_CSE
+        $display("PERFLD prob=%0d seed=%0d dir=%0d cell=%0d pts=%0d cubusy=%0d memwait=%0d", prob, sd, u_cse.ld_sum(0) - l0[0],
+                 u_cse.ld_sum(1) - l0[1], u_cse.ld_sum(2) - l0[2], u_cse.ld_sum(3) - l0[3], u_cse.ld_sum(4) - l0[4]);
+`endif
       end
       check("status", status, st[0]);
       check("iterations", iterations, st[1]);

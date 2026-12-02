@@ -154,6 +154,31 @@ module cse_rtl
     end
   end
 
+  // CSE load for tb_core +perf=1 (summed over CUs): table reads, CU busy cycles, cycles a CU waited for a memory grant
+  longint unsigned ld_dir_a[N_CU], ld_cell_a[N_CU], ld_pts_a[N_CU];
+  logic [N_CU-1:0] ld_busy_v, ld_wait_v;
+  longint unsigned ld_busy = 0, ld_wait = 0;
+  for (genvar i = 0; i < N_CU; ++i) begin : g_load
+    assign ld_dir_a[i]  = u_top.g_cu[i].u_cu.stat_dir_reads;
+    assign ld_cell_a[i] = u_top.g_cu[i].u_cu.stat_cell_reads;
+    assign ld_pts_a[i]  = u_top.g_cu[i].u_cu.stat_point_reads;
+    assign ld_busy_v[i] = !u_top.g_cu[i].u_cu.cse_idle;
+    assign ld_wait_v[i] = (u_top.g_cu[i].u_cu.mem_dir_req && !u_top.g_cu[i].u_cu.mem_dir_grant) ||
+                          (u_top.g_cu[i].u_cu.mem_cell_req && !u_top.g_cu[i].u_cu.mem_cell_grant) ||
+                          (u_top.g_cu[i].u_cu.mem_pt_req && !u_top.g_cu[i].u_cu.mem_pt_grant);
+  end
+  always @(posedge clk) if (rst_n) begin
+    ld_busy <= ld_busy + 64'($countones(ld_busy_v));
+    ld_wait <= ld_wait + 64'($countones(ld_wait_v));
+  end
+  function automatic longint unsigned ld_sum(input int k);    // 0 dir, 1 cell, 2 pts, 3 busy, 4 wait
+    longint unsigned s = 0;
+    if (k == 3) return ld_busy;
+    if (k == 4) return ld_wait;
+    for (int i = 0; i < N_CU; ++i) s += (k == 0) ? ld_dir_a[i] : (k == 1) ? ld_cell_a[i] : ld_pts_a[i];
+    return s;
+  endfunction
+
   // called by the testbench after fx_ref_env_load(), while the PLE is idle
   task automatic load_env();
     load_req = 1;
