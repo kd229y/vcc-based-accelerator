@@ -1,5 +1,6 @@
 // Real CSE (cse_top + cse_env_mem) behind the cse_bfm port list, for the PLE testbenches (+define+RTL_CSE).
-// load_env() copies the golden environment (fx_ref_env_load) into env buffer 0 through the memory's write port.
+// load_env() copies the golden environment (fx_ref_env_load) into env buffer 0 through the memory's write port,
+// CELL boxes rounded outward like build_engine_v0 (lo & ~7, hi | 7; +define+CSE_EXACT_BOX keeps the exact boxes).
 // err_at >= 0: once that many queries were accepted, HDR word 0 gets err = 1 (later queries answer ERROR);
 // err_at back to -1 restores it. The cse_bfm performance knobs exist only so the testbenches still compile.
 module cse_rtl
@@ -125,8 +126,17 @@ module cse_rtl
       if (np > PT_DEPTH || nc > CELL_DEPTH) $fatal(1, "cse_rtl: environment %0d points / %0d cells exceeds the memory", np, nc);
       wr(ENV_HDR, 0, '0);                                  // invalid while the tables change
       for (int i = 0; i < ENV_NCELL; ++i) wr(ENV_DIR, i, 128'(fx_ref_env_word(1, i, 0)));
-      for (int i = 0; i < nc; ++i)
-        wr(ENV_CELL, i, {fx_ref_env_word(2, i, 3), fx_ref_env_word(2, i, 2), fx_ref_env_word(2, i, 1), fx_ref_env_word(2, i, 0)});
+      for (int i = 0; i < nc; ++i) begin
+        logic [127:0] c;
+        c = {fx_ref_env_word(2, i, 3), fx_ref_env_word(2, i, 2), fx_ref_env_word(2, i, 1), fx_ref_env_word(2, i, 0)};
+`ifndef CSE_EXACT_BOX
+        for (int a = 0; a < 3; ++a) begin                  // AABB rounded outward as build_engine_v0 writes it
+          c[26 + 11 * a +: 3] = 3'b000;
+          c[59 + 11 * a +: 3] = 3'b111;
+        end
+`endif
+        wr(ENV_CELL, i, c);
+      end
       for (int i = 0; i < np; ++i) begin                   // PTS word: 11-bit offsets from the query-cell origin
         int xy, zz;
         xy = fx_ref_env_word(3, i, 0);                     // {py, px}

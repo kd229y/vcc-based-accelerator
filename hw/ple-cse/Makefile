@@ -420,13 +420,15 @@ test-ple-core: $(BUILD)/tb_core_h/Vtb_core $(BUILD)/tb_core_flat/Vtb_core $(BUIL
 
 # PLE core + real CSE RTL (cse_top + cse_env_mem, environment loaded through the write port) vs golden runs.
 # NCU=<n> CSE units (default 2). No auto-kill variant: the RTL CSE has no auto-kill.
+# CELL boxes are rounded outward like build_engine_v0 writes them; the _exact variant keeps the golden exact boxes.
 NCU ?= 2
 RTLCSE_TB := tb/cse_rtl.sv tb/ple_cse_if_checker.sv tb/tb_core.sv
 $(BUILD)/tb_core_rtlcse$(NCU)/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_flat/Vtb_core \
 $(BUILD)/tb_core_rtlcse$(NCU)_rr/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_rr_flat/Vtb_core \
-$(BUILD)/tb_core_rtlcse$(NCU)_dual/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_dual_flat/Vtb_core: $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(FXLIB)
+$(BUILD)/tb_core_rtlcse$(NCU)_dual/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_dual_flat/Vtb_core \
+$(BUILD)/tb_core_rtlcse$(NCU)_dual_exact/Vtb_core: $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(FXLIB)
 	@mkdir -p $(dir $@)
-	$(VERI) $(TBFLAGS) -Mdir $(dir $@) +define+RTL_CSE +define+CSE_N_CU=$(NCU) $(if $(findstring _rr,$@),+define+CSE_SHARED_ENV) $(if $(findstring _dual,$@),+define+CSE_SHARED_ENV +define+CSE_SHARED_ENV_DUAL) $(if $(findstring flat,$@),-GFLAT=1) \
+	$(VERI) $(TBFLAGS) -Mdir $(dir $@) +define+RTL_CSE +define+CSE_N_CU=$(NCU) $(if $(findstring _rr,$@),+define+CSE_SHARED_ENV) $(if $(findstring _dual,$@),+define+CSE_SHARED_ENV +define+CSE_SHARED_ENV_DUAL) $(if $(findstring flat,$@),-GFLAT=1) $(if $(findstring _exact,$@),+define+CSE_EXACT_BOX) \
 	    --top-module tb_core $(PKG) $(CORE_RTL) $(CSE_RTL) $(RTLCSE_TB) $(DPI) -o Vtb_core >/dev/null
 
 test-ple-cse-dual: $(BUILD)/tb_core_rtlcse$(NCU)_dual/Vtb_core $(BUILD)/tb_core_rtlcse$(NCU)_dual_flat/Vtb_core
