@@ -14,37 +14,28 @@
 > **注意**：`hw/rtl/rrt_engine.v`、`hw/rtl/query_engine.v`、`hw/rtl/fk_engine.v` 是為了在 FPGA 上做端到端驗證而寫的**參考實作**。
 > 正式的規劃與碰撞查詢以 PLE-CSE 為準。
 
-### 與 PLE-CSE 的整合（已完成，實機驗證）
+## 12/3 整合版
 
-`hw/rtl/build_engine_v0.v` 直接輸出 PLE-CSE 的 environment format v0，寫進 `ple_cse_top` 的 `env_wr_*` 埠。
-整合頂層 `hw/rtl/vcc_v0_top.sv`：UART → 我們的建表引擎 + PLE-CSE（N_CU = 1），Nexys A7-100T，75 MHz。
+Nexys A7-100T、4 CU、75 MHz。兩條 Stage A 送入兩個獨立 hash bank，建表與規劃使用環境雙緩衝。每個 buffer 只存一份環境表，`CELL` 壓為 69 bits，33-bit `PTS` 按位址奇偶分到兩個雙讀埠 bank。
 
 | 驗證 | 結果 |
 |---|---|
-| 建表 vs PLE-CSE `fx_env_build` | 9 題 + 邊界測試，HDR / DIR / CELL / PTS 逐 bit 一致（AABB 為往外取整後的值） |
-| 整合模擬（Verilator）vs `fx_ref_solve` | **全部 700 題**一致（688 題成功、12 題 BUDGET，皆與 golden 相同） |
-| Nexys A7 實機 | 9 題 SYSTEST PASS，規劃 cycles 與模擬完全相同 |
-| 資源 / timing | BRAM 117.5/135、LUT 47%、DSP 58%；75 MHz WNS +0.775 ns |
+| RTL 整合模擬 | 100 題皆符合參考模型，97 題找到路徑，3 題達迭代上限 |
+| 建表與規劃重疊吞吐 | 75 MHz 換算為 1.968 ms／題 |
+| Vivado 繞線後資源 | 82.5／135 BRAM、38,795 LUT、39,855 FF、157 DSP |
+| 75 MHz 時序 | Setup WNS +0.415 ns，hold WHS +0.020 ns |
 
-建表引擎的設計：hash 濾波（只存 q，d 由座標重算）→ 每個查詢格 64-bit 佔用遮罩 → 依查詢格 Morton 順序配 slot、寫全部 DIR →
-以遮罩 popcount 算格內名次，點直接寫到 PTS 最終位置（不另存點陣列）→ CELL → HDR。AABB 偏移存 8 bits、往外取整寫出。
+Verilator 5、GCC 和 Make 環境可執行 `make sim-sys-overlap`。測試固定 seed 0，從第 0 至 693 題每 7 題取一題。
 
-**對 PLE-CSE 的修改**（`hw/patches/ple-cse-pts-offset.patch`，用 `make ple-patch` 套用到 `ext/PLE-CSE`）：
-PTS 改存「相對查詢格原點的 11-bit 偏移」（48 → 33 bits，無損），CSE S3 讀點後補回格子原點；環境記憶體因此從 62 降到 47 BRAM。
-PLE-CSE 原有測試全部通過（`tb_cse_worst` 的格外點在新格式不合法，改為預期 HIT，合法最壞情況由 `tb_cse_array_worst` 涵蓋）。
-submodule 指向 PLE-CSE 上游的 `7733701`；這份 patch 也是預計給協作者的 PR 內容。
+在 Vivado 2025.1 產生 4 CU 的 UART bitstream。
 
 ```bash
-make ple-patch       # 套用 CSE 修改（整合版必要）
-make vectors-v0      # 產生 format-v0 golden 向量（需要 gcc）
-make sim-v0          # 建表 vs fx_env_build（iverilog）
-make sim-sys         # 建表 + PLE-CSE 規劃 vs fx_ref_solve（Verilator 5）
-make sim-sys-all     # 全部 700 題
+vivado -mode batch -source hw/vivado/build_v0.tcl -tclargs 4
 ```
 
-FPGA：`hw/vivado/build_v0.tcl`（Vivado 2025.1），上板：`hw/host/vcc_sys_host.py --port COM4 run`。
-若 Windows 把 3121 所在的埠範圍保留給 Hyper-V（`netsh int ipv4 show excludedportrange protocol=tcp`），
-用 `hw_server -s TCP::3400` 啟動 JTAG 伺服器，`program.tcl` 與 host 腳本以 `localhost:3400` / `--hw-url localhost:3400` 連線。
+輸出位於 `hw/vivado/out_v0_ncu4/vcc_v0_uart_top.bit`。整合版的 DDR／DMA 路徑與上板吞吐待量測。
+
+`ext/PLE-CSE` 收錄本版建置所需的 PLE／CSE RTL 和參考模型。新版 RTL 以 [`a4310ac` 的 PLE／CSE](https://github.com/kd229y/vcc-based-accelerator/tree/a4310acaa8a9cd2b152fc82d96815f6f4d78c482/hw/ple-cse) 為基礎，包含本分支的 33-bit PTS、CELL 壓縮與 PTS 奇偶分 bank 改動。
 
 ## 目錄
 
@@ -67,7 +58,7 @@ SoC_軟體驗證資料包/           整數功能模型、驗證 runner、獨立
 ## 快速開始
 
 ```bash
-git clone --recurse-submodules git@github.com:kd229y/vcc-based-accelerator-.git
+git clone --recurse-submodules --branch feature/v0-4cu-pts-banked https://github.com/kd229y/vcc-based-accelerator.git
 make help
 make sim          # 全部 testbench（需要 iverilog >= 11）
 make vectors      # 重新產生 golden 向量（需要 g++、numpy）
@@ -83,7 +74,7 @@ cd ..\host
 python vcc_host.py --port COM4 --bit ..\vivado\out_nexys\vcc_uart_top.bit selftest
 ```
 
-## 驗證狀態
+## 獨立版驗證狀態
 
 - 模擬 18 項、Nexys A7-100T 實機 selftest 全部與 `core.cpp` 逐 bit 一致：環境 SRAM 內容、每筆查詢、每顆 FK 球心、整條規劃路徑與統計。
 - 100 MHz timing 通過；BRAM 82.6%、LUT 28.5%、DSP 22%。

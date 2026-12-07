@@ -60,7 +60,7 @@ module tb_sys_v0;
     .env_wr_en(be_wr_en), .env_wr_buf(be_wr_buf), .env_wr_region(be_wr_region), .env_wr_addr(be_wr_addr),
     .env_wr_data(be_wr_data));
 
-  ple_cse_top #(.N_CU(N_CU), .N_PT(N_PT)) u_dut (
+  ple_cse_top #(.N_CU(N_CU), .N_PT(N_PT), .PACK_VCC_CELL(N_PT <= 16384)) u_dut (
     .clk, .rst_n,
     .s_axil_awaddr, .s_axil_awvalid, .s_axil_awready, .s_axil_wdata, .s_axil_wstrb, .s_axil_wvalid, .s_axil_wready,
     .s_axil_bresp, .s_axil_bvalid, .s_axil_bready, .s_axil_araddr, .s_axil_arvalid, .s_axil_arready,
@@ -119,8 +119,32 @@ module tb_sys_v0;
     be_pt2  = {win[widx + 5], win[widx + 4], win[widx + 3], win[widx + 2], win[widx + 1], win[widx]};
   end
 
-  longint cyc = 0, t_begin, t_end;
+  longint cyc = 0, t_begin, t_end, last_plan_drained;
+  longint concurrent_cycles = 0;
+  longint dir_waits = 0, cell_waits = 0, pt_waits = 0;
+  bit plan_active = 0, plan_buffer;
   always @(posedge clk) cyc <= cyc + 1;
+  always @(posedge clk) begin
+    if (be_busy && plan_active) begin
+      assert (be_wbuf != plan_buffer) else $fatal(1, "overlap is using the same environment buffer");
+      concurrent_cycles <= concurrent_cycles + 1;
+    end
+  end
+  always @(posedge clk) begin
+    if (rst_n) begin
+      dir_waits <= dir_waits + longint'($countones(u_dut.u_cse.cu_dir_req & ~u_dut.u_cse.cu_dir_grant));
+      cell_waits <= cell_waits + longint'($countones(u_dut.u_cse.cu_cell_req & ~u_dut.u_cse.cu_cell_grant));
+      pt_waits <= pt_waits + longint'($countones(u_dut.u_cse.cu_pt_req & ~u_dut.u_cse.cu_pt_grant));
+      if (be_wr_en) begin
+        assert ((u_dut.u_cse.cu_dir_grant & ~(u_dut.u_cse.cu_dir_buf ^ {N_CU{be_wr_buf}})) == '0)
+          else $fatal(1, "DIR granted in the environment buffer being built");
+        assert ((u_dut.u_cse.cu_cell_grant & ~(u_dut.u_cse.cu_cell_buf ^ {N_CU{be_wr_buf}})) == '0)
+          else $fatal(1, "CELL granted in the environment buffer being built");
+        assert ((u_dut.u_cse.cu_pt_grant & ~(u_dut.u_cse.cu_pt_buf ^ {N_CU{be_wr_buf}})) == '0)
+          else $fatal(1, "PTS granted in the environment buffer being built");
+      end
+    end
+  end
   int fixed_seed = -1;
   string key;
   int stride = 1;
@@ -132,6 +156,29 @@ module tb_sys_v0;
   longint ph[5] = '{0, 0, 0, 0, 0};
   int solved = 0, nrun = 0;
   int b_kept[int], b_cells[int], b_cyc[int], b_raw[int];
+
+  int hash_points[NB], hash_compares[NB], fifo_full[NB], fifo_stall[NB];
+  int stage_stall, input_stall;
+  always @(posedge clk) begin
+    if (!rst_n || be_start) begin
+      hash_points <= '{default: 0};
+      hash_compares <= '{default: 0};
+      fifo_full <= '{default: 0};
+      fifo_stall <= '{default: 0};
+      stage_stall <= 0;
+      input_stall <= 0;
+    end else if (u_be.run) begin
+      for (int bank = 0; bank < NB; ++bank) begin
+        if (u_be.sa_acc) hash_points[bank] <= hash_points[bank] + int'(u_be.need[bank]);
+        if (u_be.cmp_v[bank]) hash_compares[bank] <= hash_compares[bank] + 1;
+        if (u_be.fcnt_v[4*bank +: 4] == 8) fifo_full[bank] <= fifo_full[bank] + 1;
+        if (u_be.sa_valid && int'(u_be.fcnt_v[4*bank +: 4]) + int'(u_be.need[bank]) > 8)
+          fifo_stall[bank] <= fifo_stall[bank] + 1;
+      end
+      if (u_be.sa_valid && !u_be.room) stage_stall <= stage_stall + 1;
+      if (be_pt2v && !be_pt2r && !u_be.sa_in_ready) input_stall <= input_stall + 1;
+    end
+  end
 
   function automatic int prob_of(input int p);
     return (first >= 0) ? first + p * stride : plist[p];
@@ -158,10 +205,28 @@ module tb_sys_v0;
     check($sformatf("p%0d build status", pi), be_status, 0);
     check($sformatf("p%0d build kept", pi), be_kept, meta[2]);
     check($sformatf("p%0d build cells", pi), be_cells, meta[3]);
+    if (NB == 2 && pair_in) begin
+      check("hash compare total", hash_compares[0] + hash_compares[1], be_probes);
+      check("hash accepted total", hash_points[0] + hash_points[1], int'(be_n - be_culled));
+      $display("TB_SYS_HASH,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",
+               pi, be_n, be_cycles, u_be.cyc_filter, hash_points[0], hash_points[1],
+               hash_compares[0], hash_compares[1], fifo_full[0], fifo_full[1],
+               fifo_stall[0], fifo_stall[1], stage_stall, input_stall);
+    end
     b_kept[pi] = be_kept; b_cells[pi] = be_cells; b_cyc[pi] = be_cycles; b_raw[pi] = int'(meta[0]);
     ph[0] += u_be.cyc_clear; ph[1] += u_be.cyc_filter; ph[2] += u_be.cyc_prefix; ph[3] += u_be.cyc_scatter;
     ph[4] += u_be.cyc_tail;
   endtask
+
+  // Use a persistent worker for overlap; Verilator 5.032 can crash when the
+  // per-problem fork/join resumes these timing tasks.
+  bit build_pending = 0;
+  int next_build_problem, next_build_buffer;
+  initial forever begin
+    wait (build_pending);
+    build_problem(next_build_problem, next_build_buffer);
+    build_pending = 0;
+  end
 
   // plan on buffer b with the golden run in st / sg / sh / path, compare everything
   task automatic plan_problem(input int pi, input int b);
@@ -173,9 +238,13 @@ module tb_sys_v0;
     for (int j = 0; j < 7; ++j) axw(12'h060 + 12'(4 * j), sh[j]);
     axw(12'h028, iters);
     axw(12'h010, 32'hC | b);                              // MODE: dd + balance, env_buf = b
+    plan_buffer = b[0];
+    plan_active = 1;
     axw(12'h000, 32'h5);                                  // start + irq enable
     while (!irq) @(negedge clk);
     while (!u_dut.cse_idle) @(negedge clk);               // CSE drained: the buffer is free again
+    plan_active = 0;
+    last_plan_drained = cyc;
     axr(12'h004, v); check("result", v[7:4], st[0]);
     axr(12'h080, v); check("iterations", v, st[1]);
     axr(12'h084, v); check("size_start", v[15:0], st[2]); check("size_goal", v[31:16], st[3]);
@@ -229,20 +298,25 @@ module tb_sys_v0;
       if (p + 1 < nprob && overlap) load_problem(prob_of(p + 1));
       if (fx_ref_env_load(pi, 0) < 0) $fatal(1, "golden environment build failed");
       void'(fx_ref_solve(pi, sd, iters, 1 << 24, st, sg, sh, path));
-      if (p + 1 < nprob && overlap)
-        fork                                   // plan problem p on buffer b while building p+1 into the other
-          plan_problem(pi, b);
-          build_problem(prob_of(p + 1), (p + 1) % 2);
-        join
-      else begin
+      if (p + 1 < nprob && overlap) begin
+        next_build_problem = prob_of(p + 1);
+        next_build_buffer = (p + 1) % 2;
+        build_pending = 1;
+        plan_problem(pi, b);
+        wait (!build_pending);
+      end else begin
         plan_problem(pi, b);
         if (p + 1 < nprob) begin load_problem(prob_of(p + 1)); build_problem(prob_of(p + 1), (p + 1) % 2); end
       end
     end
     t_end = cyc;
-    if (overlap)
+    if (overlap) begin
       $display("TB_SYS_OVERLAP problems=%0d wall_cycles=%0d -> %0.0f cycles/problem (build+plan sum %0.0f)",
                nrun, t_end - t_begin, real'(t_end - t_begin) / nrun, real'(total_build + total_plan) / nrun);
+      $display("TB_SYS_OVERLAP_DRAIN problems=%0d wall_cycles=%0d concurrent_cycles=%0d",
+               nrun, last_plan_drained - t_begin, concurrent_cycles);
+      $display("TB_SYS_SHARED_WAIT dir=%0d cell=%0d pts=%0d", dir_waits, cell_waits, pt_waits);
+    end
     $display("TB_SYS_PHASE avg build phases: clear %0.0f filter %0.0f prefix %0.0f scatter %0.0f tail %0.0f",
              real'(ph[0]) / nrun, real'(ph[1]) / nrun, real'(ph[2]) / nrun, real'(ph[3]) / nrun, real'(ph[4]) / nrun);
     $display("TB_SYS N_CU=%0d problems=%0d solved=%0d build_cycles=%0d plan_cycles=%0d errors=%0d -> %s",

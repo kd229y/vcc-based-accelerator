@@ -82,7 +82,7 @@ module vcc_v0_uart_top #(
   logic        awvalid, awready, wvalid, wready, bvalid, bready, arvalid, arready, rvalid, rready, irq;
   logic [31:0] wdata, rdata;
   logic [1:0]  bresp, rresp;
-  ple_cse_top #(.N_CU(N_CU), .N_PT(N_PT)) u_pc (
+  ple_cse_top #(.N_CU(N_CU), .N_PT(N_PT), .PACK_VCC_CELL(N_PT <= 16384)) u_pc (
     .clk(clk75), .rst_n(!rst),
     .s_axil_awaddr(awaddr), .s_axil_awvalid(awvalid), .s_axil_awready(awready), .s_axil_wdata(wdata),
     .s_axil_wstrb(4'hF), .s_axil_wvalid(wvalid), .s_axil_wready(wready), .s_axil_bresp(bresp),

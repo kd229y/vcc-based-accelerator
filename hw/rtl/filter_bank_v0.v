@@ -80,7 +80,8 @@ module filter_bank_v0 #(
   ram_sdp #(.DW(OW), .AW(9), .RAM_STYLE(RAM_STYLE)) u_occ (
     .clk(clk), .we(o_we), .waddr(o_waddr), .wdata(o_wdata), .raddr(o_raddr), .rdata(o_rdata));
   reg               g_we;  reg [7:0] g_waddr, g_raddr; reg [63:0] g_wdata;
-  ram_sdp #(.DW(64), .AW(8), .DEPTH(HW_N), .RAM_STYLE(RAM_STYLE)) u_hocc (
+  // The small hash-slot bitmap uses LUTRAM with the same registered read port.
+  ram_sdp #(.DW(64), .AW(8), .DEPTH(HW_N), .RAM_STYLE("distributed")) u_hocc (
     .clk(clk), .we(g_we), .waddr(g_waddr), .wdata(g_wdata), .raddr(g_raddr), .rdata(g_rdata));
 
   // ---------------- helpers ----------------

@@ -3,7 +3,7 @@ SHELL := /bin/bash
 SCENE ?= s1_shelf
 HASH  ?= 15
 
-.PHONY: help vectors consts sim sim-build sim-fk sim-plan sim-uart clean ple-patch vectors-v0 sim-v0 sim-sys sim-sys-all
+.PHONY: help vectors consts sim sim-build sim-fk sim-plan sim-uart clean ple-patch vectors-v0 sim-v0 sim-sys sim-sys-all sim-sys-overlap
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -28,14 +28,12 @@ sim-fk: ## FK against the package's 128 golden cases
 sim-plan: ## RRT-Connect plan through the register bus (detour problem)
 	hw/sim/run_plan.sh s0_pkgvec p0_detour
 
-# ---- integration with PLE-CSE (ext/PLE-CSE submodule) ----
+# ---- integration with the in-tree PLE-CSE snapshot ----
 PLE   := ext/PLE-CSE
-PATCH := hw/patches/ple-cse-pts-offset.patch
 V0_PROBS ?= 0 100 200 300 400 500 600 542 482
 
-ple-patch: ## Apply our CSE change (PTS as 11-bit in-cell offsets) to ext/PLE-CSE; needed by the integrated design
-	@if git -C $(PLE) apply --reverse --check ../../$(PATCH) 2>/dev/null; then echo "ple-patch: already applied"; \
-	else git -C $(PLE) apply ../../$(PATCH) && echo "ple-patch: applied"; fi
+ple-patch: ## Check that the in-tree PLE-CSE has 33-bit PTS offsets
+	@grep -qF "3 * AOFF_W" $(PLE)/accel/rtl/common/ple_cse_pkg.sv
 
 vectors-v0: ## Format-v0 golden vectors from PLE-CSE's fx_env_build / fx_ref_solve (hw/vectors_v0)
 	hw/golden_v0/make_vectors_v0.sh $(V0_PROBS)
@@ -57,6 +55,9 @@ sim-sys-all: ple-patch ## Same, all 700 problems (clouds from the C model throug
 	mkdir -p build/all700
 	for c in 0 1 2 3 4 5 6; do build/sys_v0/ncu1/Vtb_sys_v0 +first=$$((c*100)) +last=$$((c*100+99)) > build/all700/chunk$$c.log & done; wait
 	grep -h "TB_SYS N_CU\|TB_SYS_AVG" build/all700/chunk*.log
+
+sim-sys-overlap: ple-patch ## 100-case overlapped build and planning regression (4 CU)
+	hw/sim/run_sys_v0.sh 4 +first=0 +last=693 +stride=7 +pair +seed=0 +overlap=1
 
 clean: ## Remove simulation outputs
 	rm -rf hw/sim/out build

@@ -1,14 +1,14 @@
 #!/bin/bash
 # System sim: build_engine_v0 + PLE-CSE ple_cse_top (real CSE) vs golden fx_ref_solve.
 # usage: hw/sim/run_sys_v0.sh [N_CU] [problems...]      (needs Verilator >= 5, gcc; vectors from `make vectors-v0`)
-set -e
+set -eo pipefail
 cd "$(dirname "$0")/../.."
 NCU=${1:-1}; shift || true
 NB=${NB:-2}                     # hash banks = stage-A lanes (2 or 4); NB=4 also needs +quad for 4 points per beat
 PROBS=${@:-0}
 export PATH="$HOME/.conda-envs/verilator/bin:$PATH"
 A=ext/PLE-CSE/accel
-grep -q "3 \* AOFF_W" $A/rtl/common/ple_cse_pkg.sv || { echo "ext/PLE-CSE is not patched: run make ple-patch"; exit 1; }
+grep -q "3 \* AOFF_W" $A/rtl/common/ple_cse_pkg.sv || { echo "In-tree PLE-CSE is missing 33-bit PTS offsets"; exit 1; }
 B=$PWD/build/sys_v0
 mkdir -p $B
 hw/golden_v0/build_ref.sh $B

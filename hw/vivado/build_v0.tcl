@@ -7,7 +7,7 @@ set pc   [file normalize $here/../../ext/PLE-CSE/accel/rtl]
 set ncu  [expr {[llength $argv] > 0 ? [lindex $argv 0] : 1}]
 set out  $here/out_v0_ncu$ncu
 set f [open $pc/common/ple_cse_pkg.sv]; set pkg [read $f]; close $f
-if {![string match "*3 \\* AOFF_W*" $pkg]} { puts "ERROR: ext/PLE-CSE is not patched (run: make ple-patch)"; exit 1 }
+if {![string match "*3 \\* AOFF_W*" $pkg]} { puts "ERROR: In-tree PLE-CSE is missing 33-bit PTS offsets"; exit 1 }
 file mkdir $out
 read_verilog -sv [list $pc/common/ple_cse_pkg.sv $pc/ple/ple_pkg.sv $pc/ple/ple_robot_pkg.sv $pc/cse/cse_cu_pkg.sv]
 read_verilog -sv [lsearch -all -inline -not -glob [lsort [glob $pc/ple/*.sv]] *_pkg.sv]
