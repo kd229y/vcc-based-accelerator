@@ -16,6 +16,9 @@ module ple_evu
     input  logic                      cfg_env_buf,
     // edge
     input  logic                      start,             // ignored while busy
+`ifdef VCC_ENDPOINT_CHECK
+    input  logic                      single_pose,       // check s_q without interpolation
+`endif
     input  conf_t                     s_q,
     input  logic [DIM-1:0][VW-1:0]    vec,
     input  logic [31:0]               len_h,
@@ -82,6 +85,9 @@ module ple_evu
 
   // ---------------------------------------------------------------- edge bookkeeping
   logic [18:0] total;                                    // 8n poses
+`ifdef VCC_ENDPOINT_CHECK
+  logic single_q;
+`endif
   logic [18:0] scu_ok, qd_ok;
   logic        fku_go, c_scu, c_qd, bad, err_seen;
   wire  c_pend = c_scu || c_qd;                          // FKU output not yet taken by both
@@ -113,13 +119,25 @@ module ple_evu
       unique case (state)
         S_IDLE: if (start) begin
           eq_s <= s_q; e_vec <= vec; e_len <= len_h;
+`ifdef VCC_ENDPOINT_CHECK
+          single_q <= single_pose;
+          total <= single_pose ? 19'd1 : {n_calc[15:0], 3'b000};
+`else
           total <= {n_calc[15:0], 3'b000};
+`endif
           scu_ok <= '0; qd_ok <= '0; bad <= 1'b0; err_seen <= 1'b0; n_poses <= '0;
           c_scu <= 1'b0; c_qd <= 1'b0; fku_go <= 1'b0;
           state <= S_TAG;
         end
         S_TAG: if (qd_ready_edge) begin                  // a free tag: start QD and RKG together
-          qd_start <= 1'b1; rkg_start <= 1'b1; state <= S_RUN;
+          qd_start <= 1'b1; state <= S_RUN;
+`ifdef VCC_ENDPOINT_CHECK
+          // Send one pose through both SCU and QD, with normal tag/error handling.
+          if (single_q) begin q_hold <= eq_s; fku_go <= 1'b1; end
+          else rkg_start <= 1'b1;
+`else
+          rkg_start <= 1'b1;
+`endif
         end
         S_RUN, S_DRAIN: begin
           // RKG -> FKU (q held stable for the whole FKU run)

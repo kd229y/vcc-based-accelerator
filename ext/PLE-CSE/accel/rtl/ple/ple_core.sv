@@ -4,6 +4,7 @@
 // n_ext = ceil(od_h / range_h), inc_h = od_h / n_ext, step node = new + floor(ovec * k / n_ext).
 // Tree 0 holds the start tree, tree 1 the goal tree; "a" is the tree being extended.
 // Status: 0 SOLVED, 1 FAIL_ITER, 2 FAIL_CAPACITY (tree or path full), 3 ENV_ERR, 4 ABORTED.
+// With VCC_ENDPOINT_CHECK: 5 START_COLLISION, 6 GOAL_COLLISION.
 // abort_req is taken at the next iteration boundary (EVU idle, no query in flight).
 module ple_core
   import ple_pkg::*;
@@ -72,6 +73,10 @@ module ple_core
   localparam int IW = $clog2(CAP), NW = $clog2(CAP + 1), VW = 18, PW = $clog2(PATH_CAP);
   localparam logic [2:0] ST_SOLVED = 3'd0, ST_FAIL_ITER = 3'd1, ST_FAIL_CAP = 3'd2, ST_ENV_ERR = 3'd3,
                          ST_ABORTED = 3'd4;
+`ifdef VCC_ENDPOINT_CHECK
+  localparam logic [2:0] ST_START_COLLISION = 3'd5, ST_GOAL_COLLISION = 3'd6;
+  logic ev_single;
+`endif
 
   // ---------------------------------------------------------------- units
   logic smp_init, smp_take, smp_valid;
@@ -116,6 +121,9 @@ module ple_core
   logic ev_spv;
   logic [9:0] ev_spn;
   ple_evu #(.VW(VW), .NSLOT(NSLOT)) u_evu (
+`ifdef VCC_ENDPOINT_CHECK
+      .single_pose(ev_single),
+`endif
       .clk, .rst_n, .cfg_flat, .cfg_env_buf, .start(ev_start), .s_q(ev_s), .vec(ev_vec), .len_h(ev_len),
       .busy(ev_busy), .done(ev_done), .edge_ok(ev_ok), .env_err(ev_err), .n_poses(ev_np), .sp_valid(ev_spv), .sp_pairs(ev_spn), .q_valid, .q_ready, .q_tag,
       .q_user, .q_kill_on_hit, .q_env_buf, .q_cx, .q_cy, .q_cz, .q_r, .r_valid, .r_ready, .r_tag, .r_user, .r_status,
@@ -123,6 +131,9 @@ module ple_core
 
   // ---------------------------------------------------------------- controller state
   typedef enum logic [5:0] {
+`ifdef VCC_ENDPOINT_CHECK
+    S_CHECK_START, S_CHECK_GOAL,
+`endif
     S_IDLE, S_D2, S_D2B, S_DSQ, S_DSQW, S_DEVW, S_INS0, S_INS1, S_LOOP, S_BAL, S_SAMPLE, S_NNA, S_RDA, S_RDA2, S_DDM, S_DD,
     S_SQA, S_DIVE, S_EVE, S_EVEW, S_SHRINK, S_INSN, S_GROW, S_CON, S_NNB, S_RDB, S_RDB2, S_SQB, S_NEXT, S_INCH,
     S_STEP, S_STEPW, S_EVCW, S_MUL1, S_MUL2, S_BT_A, S_BT_A2, S_BT_B, S_BT_B2, S_BT_W, S_BT_W2, S_DONE
@@ -189,7 +200,28 @@ module ple_core
         S_IDLE: if (go) begin
           n_t <= '0; iterations <= '0; dd_rejects <= '0; edges <= '0; nn_queries <= '0; path_len <= '0;
           status <= ST_FAIL_ITER; a_sel <= 1'b1; smp_init <= 1'b1;
+`ifdef VCC_ENDPOINT_CHECK
+          // max_iter=0 validates just one edge of an existing path.
+          ev_single <= cfg_max_iter != 0;
+          if (cfg_max_iter != 0) begin
+            ev_s <= cfg_start; ev_vec <= '0; ev_len <= '0;
+            ev_start <= 1'b1; state <= S_CHECK_START;
+          end else state <= S_D2;
+        end
+        S_CHECK_START, S_CHECK_GOAL: if (ev_done) begin
+          if (ev_err) begin status <= ST_ENV_ERR; state <= S_DONE; end
+          else if (abort_q || abort_req) begin status <= ST_ABORTED; state <= S_DONE; end
+          else if (!ev_ok) begin
+            status <= state == S_CHECK_START ? ST_START_COLLISION : ST_GOAL_COLLISION;
+            state <= S_DONE;
+          end else if (state == S_CHECK_START) begin
+            ev_s <= cfg_goal; ev_start <= 1'b1; state <= S_CHECK_GOAL;
+          end else begin
+            ev_single <= 1'b0; state <= S_D2;
+          end
+`else
           state <= S_D2;
+`endif
         end
         S_D2: begin                                      // per-joint squares, summed next cycle (timing)
           for (int j = 0; j < DIM; ++j) begin

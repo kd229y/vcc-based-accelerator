@@ -1,7 +1,19 @@
 # VCC-based Morton accelerator
 
 以 Morton code 統一點雲濾波與碰撞結構建構，並把點雲前處理、碰撞查詢、FK 與 RRT-Connect 規劃放上晶片的整數加速器。
-設計說明見 [`spec.md`](spec.md)；進度報告見 [`hw/REPORT_meeting.md`](hw/REPORT_meeting.md)。
+## 最新進度 · 2026-12-26 · 50 MHz NOR / SRAM 動態地圖版
+
+**[架構、實驗與重跑方式](vcc-asic/README.md)** · [一般測試](vcc-asic/results/regular/summary.csv) · [方案 B 前後比較](vcc-asic/results/regular/keep_comparison.csv) · [壓力測試](vcc-asic/results/stress/frames.csv) · [Vivado 時序](vcc-asic/results/fpga/timing.rpt)
+
+這一版在重新打包地圖時，用每個 Cell 的 1 bit 標記跳過不需保留的舊點。與相同設定下未加標記的版本相比，2,029 幀共少讀 **2,439,328 Bytes 的 NOR 資料（9.44%）**，建圖座標、規劃狀態、迭代次數和路徑點數都一致。
+
+| 測試 | 成果 | 限制 |
+|---|---|---|
+| 2,029 幀一般 RTL 模擬 | 平均 5.36 ms，最慢 24.90 ms，全部在 30 ms 內回應 | 1,981 幀有可用路徑，45 幀終點碰撞，3 幀達搜尋上限 |
+| 34 幀額外壓力測試 | 9 次重新寫入底圖，資料檢查全數通過 | 2 幀超時，最慢 31.12 ms |
+| Nexys A7-100T 實作 | 50 MHz 繞線後時序通過，WNS +0.433 ns，WHS +0.020 ns | 已產生 bitstream，這版尚未上板量測 |
+
+下方保留 [12/3 的 75 MHz BRAM 版本](#123-整合版)及其驗證方式。兩版使用不同的工作負載與計時範圍。原始設計見 [`spec.md`](spec.md)。
 
 ## 分工與相關 repo
 

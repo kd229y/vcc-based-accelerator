@@ -1,0 +1,13 @@
+{
+  "frames": 34,
+  "rebases": 9,
+  "data_checks": "PASS",
+  "start_collisions": 12,
+  "successful_plans": 22,
+  "successful_within_30ms": 20,
+  "max_ms": 31.11578,
+  "worst_scene": "panda637-rebase-1260",
+  "worst_frame": "3",
+  "max_rebase_ms": 31.11578,
+  "over_30ms": 2
+}
