@@ -1,0 +1,295 @@
+僅 delta 包含 asic_pts_store.sv
+僅 delta 包含 build_engine_v0.v
+--- sram/build_engine_v0_selected.v
++++ delta/build_engine_v0_selected.v
+@@ -74,4 +74,11 @@
+   output reg  [31:0]   cyc_scatter,
+   output reg  [31:0]   cyc_tail,        // CELL + HDR + finish
++  input  wire          resume_filter,
++  input  wire [1:0]    insert_age,
++  output wire          insert_done,
++  output wire [1:0]    selected_age,
++  output wire [13:0]   selected_slot,
++  input  wire [13:0]   lookup_slot,
++  output wire [47:0]   lookup_point,
+   output wire          selected_valid,
+   output wire [47:0]   selected_q,
+@@ -256,4 +263,13 @@
+   wire [NB*64-1:0]  m_rd, g_rd;
+   wire [NB*49-1:0]  h_rd;
++  wire [NB*2-1:0] age_rd;
++  reg lookup_bank;
++  always @(posedge clk) lookup_bank <= lookup_slot[13];
++  assign lookup_point = lookup_bank ? h_rd[96:49] : h_rd[47:0];
++  assign insert_done = (|new_v) || (|full_v) || !err_ok;
++  reg [13:0] slot1, slot2, slot3, slot4, slot5;
++  reg [1:0] age2, age3, age4, age5;
++  assign selected_age = age5;
++  assign selected_slot = slot5;
+   wire [NB*11-1:0]  nts_unused;
+   reg  [8:0]  x_o_raddr;  reg x_o_zero;
+@@ -268,5 +284,6 @@
+     always @* for (pj = 0; pj < L; pj = pj + 1) push[pj] = sa_acc && ln_sv[pj] && (ln_bank[pj] == gb);
+     filter_bank_v0 #(.HASH_AW(HASH_AW), .HASH_N(HASH_N), .NCELL(NCB), .NB(NB), .L(L), .RAM_STYLE(RAM_STYLE)) u (
+-      .clk(clk), .rst(rst), .start(st == B_IDLE && start), .run(run), .err_ok(err_ok),
++      .clk(clk), .rst(rst), .start(st == B_IDLE && start && !resume_filter),
++      .insert_age(insert_age), .read_age(age_rd[gb*2 +: 2]), .run(run), .err_ok(err_ok),
+       .push(push), .rec(recs), .fcnt(fcnt_v[gb*4 +: 4]), .idle(idle_v[gb]), .ev_cmp(cmp_v[gb]), .ev_new(new_v[gb]),
+       .ev_full(full_v[gb]), .ntslot(nts_unused[gb*11 +: 11]),
+@@ -330,5 +347,5 @@
+     x_t_raddr = m_idx >> BB; x_t_waddr = q_rdata >> BB; x_t_zero = {NB{1'b0}};
+     x_m_raddr = p1t[9:0];
+-    x_h_raddr = se_s[HASH_AW-1:0]; x_h_zero = {NB{1'b0}};
++    x_h_raddr = (st == B_IDLE) ? lookup_slot[12:0] : se_s[HASH_AW-1:0]; x_h_zero = {NB{1'b0}};
+     x_g_raddr = sw; x_g_zero = {NB{1'b0}};
+     env_wr_en = 1'b0; env_wr_buf = wbuf_r; env_wr_region = R_HDR; env_wr_addr = 16'd0; env_wr_data = 128'd0;
+@@ -338,5 +355,5 @@
+       end
+       PF_RD, PF_LD, PF_RUN, PF_DRAIN: begin
+-        x_o_zero = (st == PF_LD);
++        x_o_zero = 1'b0;
+         if (p3v) begin
+           env_wr_en = 1'b1; env_wr_region = R_DIR; env_wr_addr = {3'd0, p3i};
+@@ -349,6 +366,6 @@
+       end
+       SC_RD, SC_LD, SC_RUN, SC_DRAIN: begin
+-        if (st == SC_LD) x_g_zero[sbank] = 1'b1;
+-        if (se_v) x_h_zero[sbank] = 1'b1;
++        
++        
+         x_t_raddr = qidx_of(s1h[47:0]) >> BB;
+         x_m_raddr = s2t[9:0];
+@@ -362,5 +379,5 @@
+         sb_raddr = k[9:0]; sx_raddr = k[9:0];
+         if (c1v) begin
+-          x_t_zero[(NB == 4) ? q_rdata[1:0] : {1'b0, q_rdata[0]}] = 1'b1;
++          
+           env_wr_en = 1'b1; env_wr_region = R_CELL; env_wr_addr = {6'd0, c1i};
+           env_wr_data = {36'd0, sx_rdata[47:40], 3'b111, sx_rdata[39:32], 3'b111, sx_rdata[31:24], 3'b111,
+@@ -423,8 +440,11 @@
+           kept <= 0; ncells <= 0; culled <= 0; probes <= 0; cycles <= 0;
+           cyc_clear <= 0; cyc_filter <= 0; cyc_prefix <= 0; cyc_scatter <= 0; cyc_tail <= 0;
+-          count <= 0; for (is = 0; is < NB; is = is + 1) bcount[is] <= 16'd0;
++          if (!resume_filter) begin
++            count <= 0;
++            for (is = 0; is < NB; is = is + 1) bcount[is] <= 16'd0;
++          end
+           consumed <= 0; npts <= npoints; words_left <= npoints;
+           wcnt <= 2'd0; glo <= {48{1'b1}}; ghi <= 48'd0; k <= 16'd0; dclr <= 14'd0;
+-          st <= dirty ? B_CLEAR : F_RUN;
++          st <= resume_filter ? F_RUN : B_CLEAR;
+         end
+ 
+@@ -483,4 +503,7 @@
+         SC_RD, SC_LD, SC_RUN, SC_DRAIN: begin
+           s1v <= se_v; s1b <= sbank;
++          slot1 <= {sbank[0], se_s[12:0]};
++          slot2 <= slot1; slot3 <= slot2; slot4 <= slot3; slot5 <= slot4;
++          age2 <= age_rd[s1b*2 +: 2]; age3 <= age2; age4 <= age3; age5 <= age4;
+           s2v <= s1v; s2b <= s1b; s2q <= s1h[47:0];
+           s3v <= s2v; s3b <= s2b; s3q <= s2q;
+僅 delta 包含 cell_overlay.sv
+--- sram/filter_bank_v0.v
++++ delta/filter_bank_v0.v
+@@ -27,4 +27,6 @@
+   input  wire               clk,
+   input  wire               rst,
++  input wire [1:0]          insert_age,
++  output wire [1:0]         read_age,
+   input  wire               start,         // build start: empty the FIFO, reset the local counters
+   input  wire               run,           // filter phase
+@@ -69,4 +71,7 @@
+   // ---------------- memories ----------------
+   reg               h_we;  reg [HASH_AW-1:0] h_waddr, h_raddr; reg [48:0] h_wdata;
++  ram_sdp_split #(.DW(2), .AW(HASH_AW), .DEPTH(C)) u_age (
++    .clk(clk), .we(h_we), .waddr(h_waddr), .wdata(insert_age),
++    .raddr(h_raddr), .rdata(read_age));
+   ram_sdp_split #(.DW(49), .AW(HASH_AW), .DEPTH(C), .RAM_STYLE(RAM_STYLE)) u_hash (
+     .clk(clk), .we(h_we), .waddr(h_waddr), .wdata(h_wdata), .raddr(h_raddr), .rdata(h_rdata));
+--- sram/fpga50.tcl
++++ delta/fpga50.tcl
+@@ -4,8 +4,8 @@
+ read_verilog -sv [lsearch -all -inline -not -glob [lsort [glob ple_*.sv cse_*.sv]] *_pkg.sv]
+ read_verilog [list ram_sdp.v ram_sdp_split.v filter_bank_v0.v stage_a_v0.v build_engine_v0_selected.v uart_bridge.v]
+-read_verilog -sv [list sram_pts_store.sv vcc_rebuild_uart_top.sv]
++read_verilog -sv [list fpga_flash.sv cell_overlay.sv asic_pts_store.sv vcc_dynamic_build.sv vcc_overlay_uart_top.sv]
+ read_xdc nexys_a7_100t.xdc
+-synth_design -top vcc_rebuild_uart_top -part xc7a100tcsg324-1 -generic N_CU=4 -include_dirs . \
+-    -verilog_define VCC_FPGA -verilog_define VCC_ENDPOINT_CHECK
++synth_design -top vcc_overlay_uart_top -part xc7a100tcsg324-1 -generic N_CU=4 -include_dirs . \
++    -verilog_define VCC_FPGA -verilog_define VCC_DELTA -verilog_define VCC_ENDPOINT_CHECK -verilog_define VCC_LAST_WORD
+ report_utilization -file results/util_synth.rpt
+ report_utilization -hierarchical -hierarchical_depth 5 -file results/util_synth_hier.rpt
+@@ -48,4 +48,4 @@
+     error "Timing failed. See results/timing.rpt"
+ }
+-write_bitstream -force results/vcc_sram_tree256_50mhz.bit
++write_bitstream -force results/vcc_delta_tree256_50mhz.bit
+ puts "VCC BITSTREAM READY"
+僅 delta 包含 fpga_flash.sv
+僅 delta 包含 mem_array_model_burst.sv
+--- sram/ple_cse_top_nor.sv
++++ delta/ple_cse_top_nor.sv
+@@ -10,4 +10,12 @@
+     parameter bit          PACK_VCC_CELL = 1'b0
+ ) (
++    output logic [13:0] scratch_addr,
++    input logic [32:0] scratch_data,
++    input logic history_req,
++    input logic [9:0] history_slot,
++    input logic [5:0] history_pos,
++    output logic history_valid, history_last,
++    output logic [6:0] history_length,
++    output logic [47:0] history_q,
+     input logic flash_begin, flash_commit, flash_buf, flash_sram,
+     input logic [15:0] flash_kept,
+@@ -83,14 +91,18 @@
+   logic [N_CU-1:0][PT_DATA_W-1:0] nor_data;
+ 
+-  // Preserve the same supervisor / UART ABI. SRAM publication takes the commit edge.
+-  assign {flash_busy,flash_cycles,flash_fills,flash_debug_fill_count,
+-          flash_debug_fill_offset,flash_debug_state,flash_sck,flash_dq_o,flash_dq_oe}='0;
+-  assign flash_cs_n=1'b1;
+-  sram_pts_store #(.N_CU(N_CU),.N_PT(N_PT)) u_sram (
+-      .clk, .rst(!rst_n), .begin_frame(flash_begin), .commit(flash_commit), .frame_buf(flash_buf),
++  nor_pts_store #(.LINES(32), .LINE_POINTS(64), .N_CU(N_CU), .N_PT(N_PT), .QUAD_READ(QUAD_READ)) u_flash (
++      .clk, .rst(!rst_n), .begin_frame(flash_begin), .commit(flash_commit), .commit_sram(flash_sram), .frame_buf(flash_buf),
++      .scratch_addr, .scratch_data,
++      .history_req, .history_slot, .history_pos, .history_valid, .history_last, .history_length, .history_q,
++      .dir_we(env_wr_en && env_wr_region == ENV_DIR),
++      .cell_we(env_wr_en && env_wr_region == ENV_CELL),
+       .stage_we(env_wr_en && env_wr_region == ENV_PTS), .stage_address(env_wr_addr),
+       .stage_data(env_wr_data[32:0]), .kept(flash_kept), .req(nor_req), .req_buf(nor_buf),
+       .req_addr(nor_addr), .req_base(nor_base), .req_count(nor_count), .grant(nor_grant), .data(nor_data),
+-      .failed(flash_failed), .map_valid(flash_valid), .grants(flash_hits));
++      .busy(flash_busy), .failed(flash_failed), .map_valid(flash_valid), .flash_cycles,
++      .hits(flash_hits), .fills(flash_fills), .debug_fill_count(flash_debug_fill_count),
++      .debug_fill_offset(flash_debug_fill_offset), .debug_state(flash_debug_state),
++      .cs_n(flash_cs_n), .sck(flash_sck),
++      .dq_i(flash_dq_i), .dq_o(flash_dq_o), .dq_oe(flash_dq_oe));
+ 
+   cse_top_nor #(.N_CU(N_CU), .N_BUF(2), .SHARED_ENV(1'b1),
+僅 sram 包含 sram_pts_store.sv
+僅 delta 包含 vcc_dynamic_build.sv
+僅 delta 包含 vcc_overlay_uart_top.sv
+僅 sram 包含 vcc_rebuild_uart_top.sv
+僅 sram 包含 ycb_sim_main.cpp
+--- sram/ycb_sim_top.sv
++++ delta/ycb_sim_top.sv
+@@ -25,4 +25,9 @@
+     output logic [47:0] capture_q
+ `endif
++`ifdef VCC_DELTA
++    , output logic [31:0] retained_lines, reused_lines, delta_points, compare_words, rebases, delta_cycles, history_words
++    , output logic [31:0] skipped_cells, skipped_points
++    , output logic [31:0] words_reused, bursts_avoided, update_bursts
++`endif
+ `ifdef VCC_ASIC
+     , output logic [31:0] programs, read_words, read_bursts, stage_fills, evictions, grants, direct_hits
+@@ -41,19 +46,56 @@
+     logic [15:0] env_wr_addr;
+     logic [127:0] env_wr_data;
++`ifdef VCC_DELTA
++    logic [13:0] scratch_addr;
++    logic [32:0] scratch_data;
++    logic history_req, history_valid, history_last;
++    logic [9:0] history_slot;
++    logic [5:0] history_pos;
++    logic [6:0] history_length;
++    logic [47:0] history_q;
++`endif
+ 
+-    if (DYNAMIC == 0) begin : g_full
++    if (DYNAMIC != 0) begin : g_dynamic
+ `ifdef VCC_CAPTURE_MAP
++        // Testbench tap only. The index is the final sorted scatter address.
++        assign capture_valid = u_build.selected_valid;
+         assign capture_index = env_wr_addr;
++        assign capture_q = u_build.selected_q;
+ `endif
++        vcc_dynamic_build u_build (
++`ifdef VCC_DELTA
++            .scratch_addr, .scratch_data,
++            .history_req, .history_slot, .history_pos, .history_valid, .history_last, .history_length, .history_q,
++`endif
++            .clk, .rst, .start, .new_sequence(1'b0), .npoints, .wbuf(1'b0),
++            .w_valid(1'b0), .w_ready(), .w_data('0), .pt_valid(1'b0), .pt_ready(), .pt_data('0),
++            .pt2_valid, .pt2_ready, .pt2_data, .busy(), .done_pulse, .status, .kept, .ncells,
++            .culled(), .probes(), .cycles, .cyc_clear(), .cyc_filter(), .cyc_prefix(), .cyc_scatter(),
++            .cyc_tail(), .rebuild, .repacked, .map_valid(), .changed, .union_count,
++            .env_wr_en, .env_wr_buf, .env_wr_region, .env_wr_addr, .env_wr_data);
++`ifdef VCC_DELTA
++        // Testbench-only counters. Count bypassed SRAM cells as well as NOR.
++        always_ff @(posedge clk) begin
++            if (rst || start) begin
++                skipped_cells <= 0;
++                skipped_points <= 0;
++            end else if (u_build.skip_cell) begin
++                if (history_pos != 0 || history_req || history_valid ||
++                    history_length == 0 || history_length > 64 ||
++                    u_build.index + 16'(history_length) > u_build.map_count)
++                    $fatal(1, "Invalid compact skip at slot %0d", history_slot);
++                skipped_cells <= skipped_cells + 1;
++                skipped_points <= skipped_points + 32'(history_length);
++            end
++        end
++`endif
++    end else begin : g_baseline
+         assign rebuild = 1'b1;
+         assign repacked = 1'b0;
+         assign changed = '0;
+         assign union_count = '0;
+-        build_engine_v0_selected #(.HASH_AW(13), .HASH_N(6144), .MAXPTS(10240),
++        build_engine_v0 #(.HASH_AW(13), .HASH_N(6144), .MAXPTS(10240),
+                           .BANK_MAX(5632), .NPT(10240), .NCELL(1024)) u_build (
+             .clk, .rst, .start, .npoints, .wbuf(1'b0),
+-`ifdef VCC_CAPTURE_MAP
+-            .selected_valid(capture_valid), .selected_q(capture_q),
+-`endif
+             .w_valid(1'b0), .w_ready(), .w_data('0), .pt_valid(1'b0), .pt_ready(), .pt_data('0),
+             .pt2_valid, .pt2_ready, .pt2_data, .pt4_valid(1'b0), .pt4_ready(), .pt4_data('0),
+@@ -68,4 +110,8 @@
+         assign flash_mosi = dq_o[0];
+         ple_cse_top_nor #(.N_CU(4), .N_PT(10240), .N_CELL(1024), .PACK_VCC_CELL(1'b1)) u_pc (
++`ifdef VCC_DELTA
++            .scratch_addr, .scratch_data,
++            .history_req, .history_slot, .history_pos, .history_valid, .history_last, .history_length, .history_q,
++`endif
+             .flash_begin(start), .flash_commit(done_pulse && status == 0), .flash_buf(1'b0),
+ `ifdef YCB_NOR_DYNAMIC
+@@ -88,6 +134,33 @@
+             .env_wr_addr, .env_wr_data);
+ `ifdef VCC_ASIC
+-        assign {programs,read_words,read_bursts,stage_fills,evictions,direct_hits}='0;
+-        assign grants = u_pc.u_sram.grants;
++        assign programs = u_pc.u_flash.programs;
++        assign read_words = u_pc.u_flash.read_words;
++        assign read_bursts = u_pc.u_flash.read_bursts;
++        assign stage_fills = u_pc.u_flash.stage_fills;
++        assign evictions = u_pc.u_flash.evictions;
++        assign grants = u_pc.u_flash.hits;
++        assign direct_hits = u_pc.u_flash.direct_hits;
++`ifdef VCC_DELTA
++        assign retained_lines = u_pc.u_flash.retained_lines;
++        assign reused_lines = u_pc.u_flash.reused_lines;
++        assign delta_points = u_pc.u_flash.delta_points;
++        assign compare_words = u_pc.u_flash.compare_words;
++        assign history_words = u_pc.u_flash.history_words;
++        assign rebases = u_pc.u_flash.rebases;
++        assign delta_cycles = u_pc.u_flash.delta_cycles;
++        always_ff @(posedge clk) begin
++            if (rst || start) begin
++                words_reused <= 0;
++                bursts_avoided <= 0;
++                update_bursts <= 0;
++            end else begin
++                if (u_pc.u_flash.compare_start) update_bursts <= update_bursts + 1;
++                if (u_pc.u_flash.overlay.reuse_word) begin
++                    words_reused <= words_reused + 1;
++                    if (!u_pc.u_flash.compare_start) bursts_avoided <= bursts_avoided + 1;
++                end
++            end
++        end
++`endif
+ `endif
+     end else begin : g_map_only

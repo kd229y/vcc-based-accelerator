@@ -1,0 +1,4 @@
+﻿version,nodes_per_tree,status,LUT,LUTRAM,FF,BRAM,DSP,WNS_ns,WHS_ns,bit
+sram,256,PASS,38933,2538,39394,66.0,157,3.77,0.024,vcc_sram_tree256_50mhz.bit
+delta,256,PASS,49126,2570,50900,93.5,169,1.304,0.018,vcc_delta_tree256_50mhz.bit
+stream,256,PASS,42701,2230,48270,70.5,160,0.66,0.009,vcc_stream_tree256_50mhz.bit
